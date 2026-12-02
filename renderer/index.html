@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Servante</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Servante</h1>
+      <span class="csvpath" id="csvPath"></span>
+    </div>
+    <input id="search" type="search" placeholder="Search value, MPN, package, bin, ref…  ( / )" autocomplete="off">
+    <div class="actions">
+      <button id="addPartBtn" title="Add a part that is in stock but not yet in bacs.csv (Ctrl+N)">+ Part</button>
+      <span class="pending" id="pending"></span>
+      <button id="undoBtn" title="Undo last change (Ctrl+Z)">Undo</button>
+      <button id="revertBtn" title="Discard all unsaved changes">Revert</button>
+      <button id="saveBtn" class="primary" title="Write to bacs.csv (Ctrl+S)">Save</button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner" hidden></div>
+
+  <main class="layout" id="layout">
+    <aside class="left">
+      <section class="cabinet" id="cabinet" aria-label="Servante drawers"></section>
+      <p class="hint" id="hint">Click a drawer to open it (double-click to edit it). Drag a bin onto another bin to move it (occupied = swap, hold Ctrl to put both in the same bin). Drop on a drawer front to use its first free bin. Double-click an empty bin to add a part. File › Open iBOM… shows a KiCad board next to the servante.</p>
+      <section class="bom" id="bomPanel" hidden>
+        <div class="bom-head">
+          <div class="bom-title">
+            <h2 id="bomTitle"></h2>
+            <button id="bomClose" class="icon" title="Close iBOM">✕</button>
+          </div>
+          <div class="bom-stats" id="bomStats"></div>
+          <div class="bom-tools">
+            <div class="seg" id="bomFilter"></div>
+            <select id="bomSort" title="Sort BOM lines">
+              <option value="bin">By bin</option>
+              <option value="ref">By reference</option>
+            </select>
+          </div>
+        </div>
+        <ul class="bom-list" id="bomList"></ul>
+      </section>
+      <section class="outside" id="outside">
+        <h2 id="outsideTitle"></h2>
+        <ul id="outsideList"></ul>
+      </section>
+    </aside>
+
+    <div class="splitter splitter-left" data-side="left" title="Drag to resize · double-click to reset"><span class="grip"></span></div>
+    <div class="splitter splitter-right" data-side="right" title="Drag to resize · double-click to reset"><span class="grip"></span></div>
+
+    <section class="center">
+      <div class="tray-wrap" id="trayWrap"></div>
+    </section>
+
+    <aside class="right" id="details">
+      <p class="muted">Select a bin to see its contents.</p>
+    </aside>
+
+    <section class="pcb" id="pcbPanel" hidden>
+      <div class="pcb-head">
+        <h2 id="pcbTitle">PCB</h2>
+        <div class="seg">
+          <button id="layerF" data-layer="F">Front</button>
+          <button id="layerB" data-layer="B">Back</button>
+        </div>
+        <button id="pcbFit" class="small" title="Fit board (or double-click the board)">Fit</button>
+      </div>
+      <div class="pcb-canvas">
+        <canvas id="pcbCanvas"></canvas>
+        <div class="pcb-tip" id="pcbTip" hidden></div>
+      </div>
+      <p class="pcb-help">Click a part to find its bin · wheel to zoom · drag to pan · double-click to fit</p>
+    </section>
+  </main>
+
+  <dialog id="modal"></dialog>
+  <div class="toast" id="toast" hidden></div>
+  <script src="pcb.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

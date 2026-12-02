@@ -1,0 +1,12 @@
+{
+  "csv": "bacs.csv",
+  "outsideLabel": "CARTE",
+  "drawers": [
+    { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 5, "cols": 8 },
+    { "id": "B", "name": "Condensateurs", "color": "#f2d31b", "rows": 5, "cols": 8 },
+    { "id": "C", "name": "Inductances", "color": "#27a24a", "rows": 5, "cols": 8 },
+    { "id": "D", "name": "Diodes", "color": "#d8262e", "rows": 5, "cols": 8 },
+    { "id": "E", "name": "Circuits intégrés", "color": "#1f5fbf", "rows": 5, "cols": 8 },
+    { "id": "F", "name": "Quartz", "color": "#9aa3ad", "rows": 5, "cols": 8 }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "name": "servante-tool",
+  "productName": "Servante",
+  "version": "1.0.0",
+  "description": "Desktop app to view and rearrange the component servante (bacs.csv shared with the KiCad plugin)",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable",
+    "icon": "electron build/make-icon.js"
+  },
+  "build": {
+    "appId": "local.servante.tool",
+    "productName": "Servante",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "servante.default.json",
+      "renderer/**/*",
+      "build/icon.png"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "build/icon.ico",
+      "signExecutable": false
+    },
+    "portable": {
+      "artifactName": "Servante.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "lz-string": "^1.5.0"
+  }
+}

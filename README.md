@@ -1,0 +1,119 @@
+# Servante
+
+Desktop app (Electron, Windows) to see and organise an electronic component storage cabinet — a *servante* of drawers (*tiroirs*) full of small bins (*bacs*) — and to find, for a KiCad board, which bin every part comes from.
+
+The stock list is a plain CSV file (`bacs.csv`) that is shared with a KiCad plugin which writes the bin of each part into the BOM. Servante reads and writes that same file directly.
+
+![Servante](docs/screenshot.png)
+
+## Features
+
+- **Cabinet view** — every drawer shown in its own colour, with each bin's value, type and package.
+- **Rearrange** — drag a bin onto another one to move it (swap if occupied, Ctrl to stack), onto a drawer front to use its first free bin, or to the *CARTE* list (parts kept outside the cabinet).
+- **Add, edit and delete parts** — including parts already in stock but not yet in the CSV. "Add similar" makes series of values quick.
+- **Drawers** — create, edit (name, colour, bins across/deep) and delete drawers.
+- **Safe saving** — nothing is written until *Save*. Undo/Revert, a `bacs.csv.bak` backup on every save, atomic writes, and detection of changes made to the file by another program (e.g. the KiCad plugin).
+- **KiCad Interactive HTML BOM** — open an [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) `.html` file to see the BOM, the cabinet and the PCB together:
+  - click a BOM line → its drawer opens, its bin is selected and its parts light up on the PCB;
+  - click a part on the PCB → its BOM line and bin are selected;
+  - bins needed by the board are marked with their quantity, sorted in picking order, with "picked" checkboxes;
+  - BOM lines that are not in stock get a **+ Stock** button to add them to the CSV, pre-filled.
+- **Resizable columns** — drag the handles between columns (double-click to reset).
+- **Search** — value, MPN, package, bin or reference (`/` to focus).
+
+## CSV format
+
+```csv
+bac,type,valeur,boitier,mpn,farnell
+A1,R,0R,0805,,
+B5,C,100n,0805,,
+E1,U,,SOIC-8,NE555D,
+CARTE,J,USB_C,USB_C_Receptacle,,
+```
+
+| Column    | Meaning |
+|-----------|---------|
+| `bac`     | Location: drawer letter + bin number (`A1`, `B25`…), or `CARTE` for parts not stored in the cabinet |
+| `type`    | Reference prefix: `R`, `C`, `L`, `D`, `U`, `Y`, `J`… |
+| `valeur`  | Value in compact notation: `4k7`, `49R9`, `100n`, `2u2` |
+| `boitier` | Package: `0805`, `SOT-23-5`, `SOIC-8`… |
+| `mpn`     | Manufacturer part number |
+| `farnell` | Farnell order code (opens the Farnell page from the details panel) |
+
+Only the content changes when you save; column order and line endings are kept. A complete example is in [`bacs_example.csv`](bacs_example.csv).
+
+## Getting started
+
+Requirements: [Node.js](https://nodejs.org/) 20 or newer, on Windows.
+
+```sh
+npm install
+npm start
+```
+
+On first start the app looks for `bacs.csv` next to itself. Use **File › Open CSV…** to pick your file (or `bacs_example.csv` to try it out) — the choice is remembered.
+
+### Build the Windows executable
+
+```sh
+npm run dist
+```
+
+This produces `dist/Servante.exe`, a single portable file (no installation), and `dist/win-unpacked/`, the same app as a folder, which starts faster.
+
+To change the icon, edit `build/icon.svg` (and `build/icon-small.svg` for 16–32 px) then run `npm run icon`.
+
+## Settings
+
+Settings are stored in `%APPDATA%\Servante\servante.json`: the CSV path, recent files, the last iBOM, and the drawer layout. **File › Edit settings** opens it.
+
+```json
+{
+  "csv": "C:\\path\\to\\bacs.csv",
+  "outsideLabel": "CARTE",
+  "drawers": [
+    { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 5, "cols": 8 }
+  ]
+}
+```
+
+`rows` × `cols` is the bin grid of a drawer (bin 1 is top-left, numbered row by row). On first run it is created from [`servante.default.json`](servante.default.json).
+
+## How BOM lines are matched to bins
+
+For each line of the iBOM, Servante looks in the **current** `bacs.csv`, in this order:
+
+1. same MPN;
+2. same Farnell code;
+3. same type (from the reference prefix) + same value + same package. Values are compared numerically (`100nF` = `100n`, `2.2uF` = `2u2`, `100` = `100R`) and the package is read from the footprint name (`C_0603_1608Metric…` → `0603`);
+4. otherwise the iBOM's own `Bac` column.
+
+A ⚠ is shown when the iBOM's `Bac` column (a snapshot taken when it was generated) disagrees with the CSV.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|-----|--------|
+| Ctrl+S | Save |
+| Ctrl+Z | Undo |
+| Ctrl+N | Add a part |
+| Ctrl+O | Open CSV |
+| Ctrl+I | Open iBOM |
+| F5 | Reload CSV from disk |
+| / | Search |
+| Delete | Delete the selected part |
+| Esc | Clear selection |
+
+## Project structure
+
+```
+main.js                 Electron main process: CSV/iBOM reading and writing, settings, menu
+preload.js              Bridge between the main process and the page
+renderer/index.html     Page layout
+renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop
+renderer/pcb.js         Canvas renderer for the iBOM board (outline, silkscreen, pads)
+renderer/style.css      Styles
+servante.default.json   Default drawer layout for a first run
+build/                  Icon sources and generator
+bacs_example.csv        Example stock file
+```
