@@ -21,7 +21,7 @@ const clone = (rows) => rows.map((r) => ({ id: r.id, cells: r.cells.slice() }));
 
 // ---------- data ----------
 async function load(keepView = true) {
-  const d = await window.servante.load();
+  const d = await window.bac2bac.load();
   if (d.error) {
     $("csvPath").textContent = d.csvPath || "";
     return showBanner(`${d.error} — use File › Open CSV…`, false);
@@ -162,7 +162,7 @@ function pendingChanges() {
 async function save() {
   const changes = pendingChanges();
   if (!changes.length) return toast("Nothing to save");
-  const d = await window.servante.save({ mtime: S.mtime, rows: S.rows.map((r) => r.cells) });
+  const d = await window.bac2bac.save({ mtime: S.mtime, rows: S.rows.map((r) => r.cells) });
   if (d.error) return showBanner(`Not saved: ${d.error}`, !!d.conflict);
   S.mtime = d.mtime;
   S.base = clone(S.rows);
@@ -244,7 +244,7 @@ function deletePart(id) {
   mutate(`Deleted ${describe([id])}`, () => (S.rows = S.rows.filter((x) => x.id !== id)));
 }
 
-// ---------- drawers: add / edit / delete (saved immediately to servante.json) ----------
+// ---------- drawers: add / edit / delete (saved immediately to settings.json) ----------
 function nextDrawerLetter() {
   const used = new Set(S.drawers.map((d) => d.id));
   for (let c = 65; c <= 90; c++) if (!used.has(String.fromCharCode(c))) return String.fromCharCode(c);
@@ -252,7 +252,7 @@ function nextDrawerLetter() {
 }
 
 async function writeDrawers(drawers) {
-  const r = await window.servante.saveConfig({ outsideLabel: outsideLabel(), drawers });
+  const r = await window.bac2bac.saveConfig({ outsideLabel: outsideLabel(), drawers });
   if (r.error) return r.error;
   S.config = r.config;
   return null;
@@ -299,7 +299,7 @@ function openDrawerForm(existing = null) {
       let list = S.drawers.filter((x) => !x.unconfigured || x.id === d?.id).map(configOf);
       if (d) list = list.map((x) => (x.id === d.id ? nd : x));
       else list.push(nd);
-      // An auto-detected drawer (letter used in the CSV but missing from servante.json) gets added too.
+      // An auto-detected drawer (letter used in the CSV but missing from settings.json) gets added too.
       if (d?.unconfigured && !list.some((x) => x.id === nd.id)) list.push(nd);
       const err = await writeDrawers(list);
       if (err) return err;
@@ -393,6 +393,7 @@ function computeMatches() {
 }
 
 const groupKey = (g) => `${g.value}|${g.footprint}`;
+// Storage keys keep the "servante." prefix of the app's former name, so data migrated from it is still found.
 function loadPicked(p) {
   try { return new Set(JSON.parse(localStorage.getItem(`servante.picked:${p}`) || "[]")); } catch { return new Set(); }
 }
@@ -1105,7 +1106,7 @@ window.addEventListener("beforeunload", (e) => {
 });
 
 // The KiCad plugin (or anyone) edited bacs.csv while the app is open.
-window.servante.onCsvChanged(async (mtime) => {
+window.bac2bac.onCsvChanged(async (mtime) => {
   if (mtime === S.mtime) return;
   if (pendingChanges().length) {
     showBanner("bacs.csv changed on disk while you have unsaved changes.", true);
@@ -1116,7 +1117,7 @@ window.servante.onCsvChanged(async (mtime) => {
 });
 
 // File › Open CSV… / Open Recent / Reload from disk (main process already confirmed discarding changes)
-window.servante.onReload(() => {
+window.bac2bac.onReload(() => {
   S.selected = null;
   load(false);
 });
@@ -1217,8 +1218,8 @@ $("layerF").onclick = () => setLayer("F");
 $("layerB").onclick = () => setLayer("B");
 $("pcbFit").onclick = () => { pcbView.userZoomed = false; pcbView.fit(); pcbView.draw(); };
 $("bomSort").onchange = (e) => { S.ibom.sort = e.target.value; render(); };
-$("bomClose").onclick = () => window.servante.closeIbom();
-window.servante.onIbom(setIbomData);
+$("bomClose").onclick = () => window.bac2bac.closeIbom();
+window.bac2bac.onIbom(setIbomData);
 setLayer("F");
 
-load(false).then(async () => setIbomData(await window.servante.currentIbom()));
+load(false).then(async () => setIbomData(await window.bac2bac.currentIbom()));

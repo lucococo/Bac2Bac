@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("servante", {
+contextBridge.exposeInMainWorld("bac2bac", {
   load: () => ipcRenderer.invoke("load"),
   save: (payload) => ipcRenderer.invoke("save", payload),
   saveConfig: (cfg) => ipcRenderer.invoke("saveConfig", cfg),

@@ -1,18 +1,24 @@
 {
-  "name": "servante-tool",
-  "productName": "Servante",
+  "name": "bac2bac",
+  "productName": "Bac2Bac",
   "version": "1.0.0",
-  "description": "Desktop app to view and rearrange the component servante (bacs.csv shared with the KiCad plugin)",
+  "description": "Desktop app to view and rearrange an electronic component cabinet (bacs.csv shared with a KiCad plugin) and find where every part of a KiCad board is stored",
+  "author": "lucococo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucococo/Bac2Bac.git"
+  },
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win portable",
+    "dist": "electron-builder --win --publish never",
     "icon": "electron build/make-icon.js"
   },
   "build": {
-    "appId": "local.servante.tool",
-    "productName": "Servante",
+    "appId": "io.github.lucococo.bac2bac",
+    "productName": "Bac2Bac",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -20,17 +26,25 @@
     "files": [
       "main.js",
       "preload.js",
-      "servante.default.json",
+      "bac2bac.default.json",
       "renderer/**/*",
       "build/icon.png"
     ],
     "win": {
-      "target": "portable",
+      "target": ["nsis", "portable"],
       "icon": "build/icon.ico",
       "signExecutable": false
     },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Bac2Bac-Setup-${version}.exe"
+    },
     "portable": {
-      "artifactName": "Servante.exe"
+      "artifactName": "Bac2Bac-${version}-portable.exe"
     }
   },
   "devDependencies": {

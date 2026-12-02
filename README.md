@@ -1,10 +1,10 @@
-# Servante
+# Bac2Bac
 
 Desktop app (Electron, Windows) to see and organise an electronic component storage cabinet — a *servante* of drawers (*tiroirs*) full of small bins (*bacs*) — and to find, for a KiCad board, which bin every part comes from.
 
-The stock list is a plain CSV file (`bacs.csv`) that is shared with a KiCad plugin which writes the bin of each part into the BOM. Servante reads and writes that same file directly.
+The stock list is a plain CSV file (`bacs.csv`) that is shared with a KiCad plugin which writes the bin of each part into the BOM. Bac2Bac reads and writes that same file directly.
 
-![Servante](docs/screenshot.png)
+![Bac2Bac](docs/screenshot.png)
 
 ## Features
 
@@ -42,7 +42,16 @@ CARTE,J,USB_C,USB_C_Receptacle,,
 
 Only the content changes when you save; column order and line endings are kept. A complete example is in [`bacs_example.csv`](bacs_example.csv).
 
-## Getting started
+## Download
+
+Get the latest version from the [Releases page](https://github.com/lucococo/Bac2Bac/releases/latest):
+
+- **`Bac2Bac-Setup-x.y.z.exe`** — installer (Start-menu and desktop shortcuts, uninstaller, no admin rights needed);
+- **`Bac2Bac-x.y.z-portable.exe`** — single file, nothing to install (starts a bit slower).
+
+The executables are not code-signed, so Windows SmartScreen may warn on first launch: click *More info › Run anyway*.
+
+## Getting started (from source)
 
 Requirements: [Node.js](https://nodejs.org/) 20 or newer, on Windows.
 
@@ -59,13 +68,26 @@ On first start the app looks for `bacs.csv` next to itself. Use **File › Open 
 npm run dist
 ```
 
-This produces `dist/Servante.exe`, a single portable file (no installation), and `dist/win-unpacked/`, the same app as a folder, which starts faster.
+This produces, in `dist/`, the installer `Bac2Bac-Setup-x.y.z.exe`, the portable `Bac2Bac-x.y.z-portable.exe`, and `win-unpacked/` (the same app as a plain folder).
+
+### Publish a release
+
+Releases are built and published by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) when a version tag is pushed:
+
+```sh
+# 1. set "version" in package.json, e.g. 1.1.0, then
+git commit -am "Version 1.1.0"
+git tag v1.1.0
+git push && git push origin v1.1.0
+```
+
+The tag must match the version in `package.json`.
 
 To change the icon, edit `build/icon.svg` (and `build/icon-small.svg` for 16–32 px) then run `npm run icon`.
 
 ## Settings
 
-Settings are stored in `%APPDATA%\Servante\servante.json`: the CSV path, recent files, the last iBOM, and the drawer layout. **File › Edit settings** opens it.
+Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent files, the last iBOM, and the drawer layout. **File › Edit settings** opens it. Settings from the app's former name (Servante) are taken over automatically on first start.
 
 ```json
 {
@@ -77,11 +99,11 @@ Settings are stored in `%APPDATA%\Servante\servante.json`: the CSV path, recent 
 }
 ```
 
-`rows` × `cols` is the bin grid of a drawer (bin 1 is top-left, numbered row by row). On first run it is created from [`servante.default.json`](servante.default.json).
+`rows` × `cols` is the bin grid of a drawer (bin 1 is top-left, numbered row by row). On first run it is created from [`bac2bac.default.json`](bac2bac.default.json).
 
 ## How BOM lines are matched to bins
 
-For each line of the iBOM, Servante looks in the **current** `bacs.csv`, in this order:
+For each line of the iBOM, Bac2Bac looks in the **current** `bacs.csv`, in this order:
 
 1. same MPN;
 2. same Farnell code;
@@ -113,7 +135,11 @@ renderer/index.html     Page layout
 renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop
 renderer/pcb.js         Canvas renderer for the iBOM board (outline, silkscreen, pads)
 renderer/style.css      Styles
-servante.default.json   Default drawer layout for a first run
+bac2bac.default.json    Default drawer layout for a first run
 build/                  Icon sources and generator
 bacs_example.csv        Example stock file
 ```
+
+## License
+
+[MIT](LICENSE) © lucococo

@@ -1,4 +1,4 @@
-// Servante tool - Electron main process.
+// Bac2Bac - Electron main process.
 // Reads/writes bacs.csv (shared with the KiCad plugin) directly on disk.
 const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require("electron");
 const fs = require("fs");
@@ -8,17 +8,20 @@ const LZString = require("lz-string");
 // Folder of the app itself; a relative "csv" path (the default "bacs.csv") is looked up here.
 // - dev (npm start): the project folder
 // - portable .exe: the folder the .exe sits in (not its temp extraction folder)
-// - unpacked build: the folder of Servante.exe
+// - unpacked build: the folder of Bac2Bac.exe
 const EXE_DIR = !app.isPackaged
   ? __dirname
   : process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
 
-// Settings (CSV path, recent files, iBOM, drawer layout) live in %APPDATA%\Servante\servante.json,
+// Settings (CSV path, recent files, iBOM, drawer layout) live in %APPDATA%\Bac2Bac\settings.json,
 // for the built exe and for `npm start` alike: they survive rebuilds and never end up in the git repo.
-const CONFIG = path.join(app.getPath("userData"), "servante.json");
+const CONFIG = path.join(app.getPath("userData"), "settings.json");
 // Template for a first run (committed, never written by the app).
-const DEFAULT_CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "servante.default.json"), "utf8"));
+const DEFAULT_CONFIG = JSON.parse(fs.readFileSync(path.join(__dirname, "bac2bac.default.json"), "utf8"));
 const MAX_RECENT = 8;
+
+// The app used to be called "Servante": its data lived in %APPDATA%\Servante.
+const OLD_USERDATA = path.join(app.getPath("appData"), "Servante");
 
 let win = null;
 let watchedPath = null;
@@ -26,19 +29,34 @@ let watchedPath = null;
 // ---------- config ----------
 function loadConfig() {
   if (!fs.existsSync(CONFIG)) {
-    // First run of a built app: take over a servante.json left next to the exe by an older version.
-    const legacy = path.join(EXE_DIR, "servante.json");
+    // First run: take over the settings of an older version, if any.
+    const candidates = [
+      path.join(OLD_USERDATA, "servante.json"),  // Servante, settings in AppData
+      path.join(EXE_DIR, "servante.json"),       // early Servante builds, settings next to the exe
+    ];
     let cfg = DEFAULT_CONFIG;
-    if (legacy !== CONFIG && fs.existsSync(legacy)) {
+    for (const old of candidates) {
+      if (!fs.existsSync(old)) continue;
       try {
-        cfg = JSON.parse(fs.readFileSync(legacy, "utf8"));
+        cfg = JSON.parse(fs.readFileSync(old, "utf8"));
         if (cfg.csv) cfg.csv = path.resolve(EXE_DIR, cfg.csv);
+        break;
       } catch { cfg = DEFAULT_CONFIG; }
     }
     fs.mkdirSync(path.dirname(CONFIG), { recursive: true });
     fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2) + "\n");
   }
   return JSON.parse(fs.readFileSync(CONFIG, "utf8"));
+}
+
+// Keep column widths and "picked" checkboxes (browser storage) from the old Servante data folder.
+// Must run before the window opens, while the new storage does not exist yet.
+function migrateOldStorage() {
+  const from = path.join(OLD_USERDATA, "Local Storage");
+  const to = path.join(app.getPath("userData"), "Local Storage");
+  if (fs.existsSync(from) && !fs.existsSync(to)) {
+    try { fs.cpSync(from, to, { recursive: true }); } catch { /* not critical */ }
+  }
 }
 function saveConfig(cfg) {
   fs.writeFileSync(CONFIG, JSON.stringify(cfg, null, 2) + "\n");
@@ -104,7 +122,7 @@ function writeCSV(p, d) {
 // ---------- IPC ----------
 ipcMain.handle("load", () => {
   const p = csvPath();
-  win?.setTitle(`Servante — ${p}`);
+  win?.setTitle(`Bac2Bac — ${p}`);
   if (!fs.existsSync(p)) return { error: `CSV not found: ${p}`, csvPath: p };
   watch(p);
   const d = readCSV(p);
@@ -137,7 +155,7 @@ ipcMain.handle("save", (_e, { mtime, rows }) => {
   return { ok: true, mtime: mtimeOf(p) };
 });
 
-// Drawer layout (servante.json) - saved immediately, keeps the csv path.
+// Drawer layout (settings.json) - saved immediately, keeps the csv path.
 ipcMain.handle("saveConfig", (_e, cfg) => {
   try {
     const current = loadConfig();
@@ -166,7 +184,7 @@ function readIbom(p) {
   if (!pcb.footprints || !pcb.bom || !pcb.bom.both || !pcb.bom.fields) {
     throw new Error(`Unsupported iBOM format (version ${pcb.ibom_version || "unknown"}). Regenerate it with InteractiveHtmlBom 2.4 or newer.`);
   }
-  // Not drawn by Servante: keep the IPC payload small.
+  // Not drawn by Bac2Bac: keep the IPC payload small.
   delete pcb.tracks;
   delete pcb.zones;
   delete pcb.font_data;
@@ -289,7 +307,7 @@ function createWindow() {
     height: 950,
     minWidth: 1000,
     minHeight: 650,
-    title: "Servante",
+    title: "Bac2Bac",
     icon: path.join(__dirname, "build", "icon.png"),
     backgroundColor: "#eef0f3",
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true },
@@ -357,7 +375,7 @@ function buildMenu() {
         { label: "Close iBOM", enabled: !!cfg.ibom, click: () => setIbom(null) },
         { type: "separator" },
         { label: "Show CSV in folder", click: () => shell.showItemInFolder(csvPath()) },
-        { label: "Edit settings (servante.json)", click: () => shell.openPath(CONFIG) },
+        { label: "Edit settings (settings.json)", click: () => shell.openPath(CONFIG) },
         { type: "separator" },
         { role: "quit" },
       ],
@@ -367,5 +385,6 @@ function buildMenu() {
   Menu.setApplicationMenu(menu);
 }
 
+migrateOldStorage();
 app.whenReady().then(createWindow);
 app.on("window-all-closed", () => app.quit());

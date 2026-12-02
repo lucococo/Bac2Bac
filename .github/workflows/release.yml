@@ -1,0 +1,50 @@
+# Builds the Windows installer + portable exe and publishes them as a GitHub Release
+# whenever a version tag is pushed:
+#
+#   1. bump "version" in package.json (e.g. 1.1.0) and commit
+#   2. git tag v1.1.0
+#   3. git push && git push origin v1.1.0
+#
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # needed to create the release
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check that the tag matches package.json
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          if [ "v$v" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $v"
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Build installer and portable exe
+        run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false" # no code-signing certificate
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Bac2Bac-Setup-*.exe
+            dist/Bac2Bac-*-portable.exe
+          generate_release_notes: true
