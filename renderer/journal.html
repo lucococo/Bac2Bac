@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Journal of changes — Bac2Bac</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="panel-window journal-page">
+  <header class="topbar journal-top">
+    <div class="brand">
+      <h1>Journal of changes</h1>
+      <span class="csvpath" id="jPath"></span>
+    </div>
+    <input id="jSearch" type="search" placeholder="Search bin, value, note…" autocomplete="off">
+    <div class="actions">
+      <label class="check"><input type="checkbox" id="jTodo"> Only what is left to do</label>
+      <button id="jOpen" title="Open the journal file in your text editor">Open file</button>
+    </div>
+  </header>
+
+  <main class="journal">
+    <p class="journal-intro">
+      Every <b>Save</b> adds an entry here (and to the <code>.journal.md</code> file next to the CSV): what moved, what was
+      added, edited or removed. Bac2Bac only changes the file — <b>tick each line once it is done in the real drawers</b>,
+      so the cabinet always matches the CSV. Click a bin to show it in the main window.
+    </p>
+    <section id="jPending"></section>
+    <section id="jEntries"></section>
+  </main>
+
+  <script src="journal.js"></script>
+</body>
+</html>

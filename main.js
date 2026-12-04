@@ -1,6 +1,6 @@
 // Bac2Bac - Electron main process.
 // Reads/writes bacs.csv (shared with the KiCad plugin) directly on disk.
-const { app, BrowserWindow, ipcMain, dialog, Menu, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const LZString = require("lz-string");
@@ -25,6 +25,7 @@ const OLD_USERDATA = path.join(app.getPath("appData"), "Servante");
 
 let win = null;
 let watchedPath = null;
+let quitting = false; // panels closed while quitting stay "open" in settings, to come back next time
 
 // ---------- config ----------
 function loadConfig() {
@@ -131,7 +132,7 @@ ipcMain.handle("load", () => {
 
 // The renderer sends the full table (rows in file order, new rows appended).
 // Unchanged rows are written back exactly as they were read.
-ipcMain.handle("save", (_e, { mtime, rows }) => {
+ipcMain.handle("save", (_e, { mtime, rows, journal }) => {
   const p = csvPath();
   const d = readCSV(p);
   if (d.mtime !== mtime) {
@@ -152,18 +153,79 @@ ipcMain.handle("save", (_e, { mtime, rows }) => {
   } catch (err) {
     return { error: `Could not write ${p}: ${err.message}` };
   }
-  return { ok: true, mtime: mtimeOf(p) };
+  const res = { ok: true, mtime: mtimeOf(p) };
+  const n = journal?.items?.length || 0;
+  const err = appendJournal(`Saved ${path.basename(p)} (${n} change${n > 1 ? "s" : ""})`, journal);
+  if (err) res.journalError = err;
+  return res;
 });
+
+// ---------- journal (<csv name>.journal.md, next to the CSV) ----------
+// Human-readable Markdown, one entry per save; the Journal window parses it back:
+//   ## 2026-12-04 14:32:05 — Saved bacs.csv (2 changes)
+//   > optional note
+//   - [move] R 10k 0805: A12 → A14
+const JOURNAL_KINDS = ["move", "swap", "add", "edit", "delete", "drawer"];
+function journalPath(csv = csvPath()) {
+  return path.join(path.dirname(csv), `${path.basename(csv).replace(/\.csv$/i, "")}.journal.md`);
+}
+const stamp = (d = new Date()) => {
+  const z = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+};
+const oneLine = (t) => String(t).replace(/[\r\n]+/g, " ").trim();
+
+// Returns an error message, or null.
+function appendJournal(title, journal) {
+  const items = (Array.isArray(journal?.items) ? journal.items : [])
+    .filter((it) => it && JOURNAL_KINDS.includes(it.kind) && typeof it.text === "string");
+  if (!items.length) return null;
+  const jp = journalPath();
+  try {
+    let out = "";
+    if (!fs.existsSync(jp)) {
+      out += `# Bac2Bac journal — ${path.basename(csvPath())}\n\n` +
+        "Every change saved by Bac2Bac is added at the end of this file (Window › Journal of changes shows it).\n" +
+        "Line format: `- [kind] description`, kind = move, swap, add, edit, delete or drawer.\n";
+    }
+    out += `\n## ${stamp()} — ${oneLine(title)}\n`;
+    const note = typeof journal.note === "string" ? journal.note.trim() : "";
+    if (note) out += note.split(/\r?\n/).map((l) => `> ${l}`.trimEnd()).join("\n") + "\n";
+    out += "\n" + items.map((it) => `- [${it.kind}] ${oneLine(it.text)}`).join("\n") + "\n";
+    fs.appendFileSync(jp, out, "utf8");
+  } catch (err) {
+    return `Saved, but the journal ${jp} could not be written: ${err.message}`;
+  }
+  panels.journal?.webContents.send("journal-updated");
+  return null;
+}
+
+ipcMain.handle("journal:read", () => {
+  const jp = journalPath();
+  try {
+    return { path: jp, text: fs.existsSync(jp) ? fs.readFileSync(jp, "utf8") : "" };
+  } catch (err) {
+    return { path: jp, text: "", error: err.message };
+  }
+});
+// Opens the journal in the default editor (or shows the CSV folder while there is no journal yet).
+function openJournalFile() {
+  const jp = journalPath();
+  if (fs.existsSync(jp)) shell.openPath(jp);
+  else shell.showItemInFolder(csvPath());
+}
+ipcMain.handle("journal:open", openJournalFile);
 
 // Drawer layout (settings.json) - saved immediately, keeps the csv path.
 ipcMain.handle("saveConfig", (_e, cfg) => {
   try {
     const current = loadConfig();
     saveConfig({ ...current, outsideLabel: cfg.outsideLabel || current.outsideLabel, drawers: cfg.drawers });
-    return { ok: true, config: loadConfig() };
   } catch (err) {
     return { error: `Could not write ${CONFIG}: ${err.message}` };
   }
+  const journalError = appendJournal("Drawers changed (settings.json)", cfg.journal);
+  return { ok: true, config: loadConfig(), journalError };
 });
 
 // ---------- iBOM (InteractiveHtmlBom .html) ----------
@@ -300,6 +362,94 @@ async function reloadFromDisk() {
   if (await confirmDiscard()) win.webContents.send("reload");
 }
 
+// ---------- detachable panels (separate windows) ----------
+// The main window keeps all the state; a panel window only draws what the main window pushes to it
+// and sends user actions back. Closing a panel window puts the panel back in the main window.
+const PANELS = {
+  pcb: { title: "PCB", page: "panel.html", width: 1000, height: 760 },
+  bom: { title: "BOM", page: "panel.html", width: 520, height: 860 },
+  journal: { title: "Journal of changes", page: "journal.html", width: 820, height: 860 },
+};
+const panels = {}; // kind -> BrowserWindow
+
+function panelConfig(kind, patch) {
+  const cfg = loadConfig();
+  cfg.windows = cfg.windows || {};
+  cfg.windows[kind] = { ...(cfg.windows[kind] || {}), ...patch };
+  saveConfig(cfg);
+}
+// Saved bounds are only reused if they are still (mostly) on a connected screen.
+function visibleBounds(b) {
+  if (!b || !(b.width > 200 && b.height > 150)) return null;
+  const ok = screen.getAllDisplays().some(({ workArea: a }) =>
+    b.x < a.x + a.width - 80 && b.x + b.width > a.x + 80 && b.y >= a.y - 20 && b.y < a.y + a.height - 80);
+  return ok ? b : null;
+}
+const kindOf = (wc) => Object.keys(panels).find((k) => panels[k].webContents === wc);
+const toMain = (kind, ev) => win?.webContents.send("panel:event", kind, ev);
+
+function openPanel(kind, { background = false } = {}) {
+  const P = PANELS[kind];
+  if (!P) return;
+  if (panels[kind]) {
+    if (panels[kind].isMinimized()) panels[kind].restore();
+    return panels[kind].focus();
+  }
+  const saved = loadConfig().windows?.[kind] || {};
+  const b = visibleBounds(saved.bounds);
+  const w = new BrowserWindow({
+    width: P.width, height: P.height, ...(b || {}),
+    minWidth: 360, minHeight: 300, show: false,
+    title: `Bac2Bac — ${P.title}`,
+    icon: path.join(__dirname, "build", "icon.png"),
+    backgroundColor: "#eef0f3",
+    webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, sandbox: true },
+  });
+  w.removeMenu();
+  w.loadFile(path.join(__dirname, "renderer", P.page), { query: { kind } });
+  w.once("ready-to-show", () => {
+    if (saved.maximized) w.maximize();
+    background ? w.showInactive() : w.show();
+  });
+  w.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  w.webContents.on("will-navigate", (e) => e.preventDefault());
+  w.on("close", () => panelConfig(kind, { bounds: w.getNormalBounds(), maximized: w.isMaximized() }));
+  w.on("closed", () => {
+    delete panels[kind];
+    if (!quitting) panelConfig(kind, { open: false });
+    toMain(kind, { type: "closed" });
+    buildMenu();
+  });
+  panels[kind] = w;
+  panelConfig(kind, { open: true });
+  toMain(kind, { type: "opened" });
+  buildMenu();
+}
+const closePanel = (kind) => panels[kind]?.close();
+const togglePanel = (kind) => (panels[kind] ? closePanel(kind) : openPanel(kind));
+
+ipcMain.handle("panel:open", (_e, kind) => { openPanel(kind); });
+ipcMain.handle("panel:close", (_e, kind) => { closePanel(kind); });
+ipcMain.handle("panel:list", () => Object.keys(panels));
+// main window -> panel window: the state to draw
+ipcMain.on("panel:push", (_e, kind, state) => panels[kind]?.webContents.send("panel:state", state));
+// panel window -> main window
+ipcMain.on("panel:ready", (e) => { const k = kindOf(e.sender); if (k) toMain(k, { type: "ready" }); });
+ipcMain.on("panel:closeSelf", (e) => { const k = kindOf(e.sender); if (k) closePanel(k); });
+ipcMain.on("panel:action", (e, action) => {
+  const k = kindOf(e.sender);
+  if (!k || !action || typeof action.type !== "string") return;
+  toMain(k, { type: "action", action });
+  // Actions that open a form or show a bin happen in the main window: bring it forward.
+  if (action.type === "showBin" || (action.type === "bom" && action.name === "addStock")) {
+    if (win?.isMinimized()) win.restore();
+    win?.focus();
+  }
+});
+
 // ---------- window ----------
 function createWindow() {
   win = new BrowserWindow({
@@ -332,6 +482,18 @@ function createWindow() {
       message: "You have unsaved changes. Discard them?",
     });
     if (choice === 0) e.preventDefault();
+    else quitting = false; // quit cancelled: panels closed from now on are really closed
+  });
+
+  // Panels that were open when the app was last closed come back (without stealing the focus).
+  win.webContents.once("did-finish-load", () => {
+    const open = loadConfig().windows || {};
+    for (const k of Object.keys(PANELS)) if (open[k]?.open) openPanel(k, { background: true });
+  });
+  win.on("closed", () => {
+    quitting = true;
+    win = null;
+    for (const w of Object.values(panels)) w.close();
   });
 
   buildMenu();
@@ -380,11 +542,22 @@ function buildMenu() {
         { role: "quit" },
       ],
     },
+    {
+      label: "Window",
+      submenu: [
+        { label: "PCB in a separate window", type: "checkbox", checked: !!panels.pcb, click: () => togglePanel("pcb") },
+        { label: "BOM in a separate window", type: "checkbox", checked: !!panels.bom, click: () => togglePanel("bom") },
+        { type: "separator" },
+        { label: "Journal of changes", accelerator: "CmdOrCtrl+J", click: () => openPanel("journal") },
+        { label: "Open journal file", click: openJournalFile },
+      ],
+    },
     { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }, { role: "toggleDevTools" }] },
   ]);
   Menu.setApplicationMenu(menu);
 }
 
 migrateOldStorage();
+app.on("before-quit", () => { quitting = true; });
 app.whenReady().then(createWindow);
 app.on("window-all-closed", () => app.quit());

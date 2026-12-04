@@ -12,7 +12,9 @@ The stock list is a plain CSV file (`bacs.csv`) that is shared with a KiCad plug
 - **Rearrange** — drag a bin onto another one to move it (swap if occupied, Ctrl to stack), onto a drawer front to use its first free bin, or to the *CARTE* list (parts kept outside the cabinet).
 - **Add, edit and delete parts** — including parts already in stock but not yet in the CSV. "Add similar" makes series of values quick.
 - **Drawers** — create, edit (name, colour, bins across/deep) and delete drawers.
-- **Safe saving** — nothing is written until *Save*. Undo/Revert, a `bacs.csv.bak` backup on every save, atomic writes, and detection of changes made to the file by another program (e.g. the KiCad plugin).
+- **Safe saving** — nothing is written until *Save*. *Save* first shows a review of every change (moves, swaps, additions, edits, deletions) with warnings for likely slips: a bin that now holds several parts, a part already stocked in another bin, deletions. Undo/Revert, a `bacs.csv.bak` backup on every save, atomic writes, and detection of changes made to the file by another program (e.g. the KiCad plugin).
+- **Journal of changes** — every save (and every drawer change) is written in plain words to `bacs.journal.md`, next to `bacs.csv`, with an optional note. The *Journal* window (Ctrl+J) shows it newest first, with the unsaved changes on top; tick each line once it is done in the real drawers so the cabinet keeps matching the CSV, and click a bin to show it in the main window.
+- **Separate windows** — the PCB view and the BOM can each be moved to their own window (⧉ button, or *Window* menu), e.g. on a second screen; everything stays linked to the main window. Close the window to put the panel back. Open windows and their positions are remembered.
 - **KiCad Interactive HTML BOM** — open an [InteractiveHtmlBom](https://github.com/openscopeproject/InteractiveHtmlBom) `.html` file to see the BOM, the cabinet and the PCB together:
   - click a BOM line → its drawer opens, its bin is selected and its parts light up on the PCB;
   - click a part on the PCB → its BOM line and bin are selected;
@@ -87,7 +89,7 @@ To change the icon, edit `build/icon.svg` (and `build/icon-small.svg` for 16–3
 
 ## Settings
 
-Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent files, the last iBOM, and the drawer layout. **File › Edit settings** opens it. Settings from the app's former name (Servante) are taken over automatically on first start.
+Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent files, the last iBOM, the drawer layout, and which separate windows are open (and where). **File › Edit settings** opens it. Settings from the app's former name (Servante) are taken over automatically on first start.
 
 ```json
 {
@@ -108,19 +110,20 @@ For each line of the iBOM, Bac2Bac looks in the **current** `bacs.csv`, in this 
 1. same MPN;
 2. same Farnell code;
 3. same type (from the reference prefix) + same value + same package. Values are compared numerically (`100nF` = `100n`, `2.2uF` = `2u2`, `100` = `100R`) and the package is read from the footprint name (`C_0603_1608Metric…` → `0603`);
-4. otherwise the iBOM's own `Bac` column.
+4. otherwise the line is **not in stock** (it can be added with *+ Stock* or by dragging it onto a bin).
 
-A ⚠ is shown when the iBOM's `Bac` column (a snapshot taken when it was generated) disagrees with the CSV.
+The inventory is the reference: the iBOM's own `Bac` column is a snapshot taken when the iBOM was generated and may be old, so it never places a part by itself. It is only used to choose between several bins holding the same part. A ⚠ is shown when it disagrees with the CSV, with what that bin holds now.
 
 ## Keyboard shortcuts
 
 | Key | Action |
 |-----|--------|
-| Ctrl+S | Save |
+| Ctrl+S | Save (after the review; Enter confirms) |
 | Ctrl+Z | Undo |
 | Ctrl+N | Add a part |
 | Ctrl+O | Open CSV |
 | Ctrl+I | Open iBOM |
+| Ctrl+J | Journal of changes |
 | F5 | Reload CSV from disk |
 | / | Search |
 | Delete | Delete the selected part |
@@ -132,8 +135,11 @@ A ⚠ is shown when the iBOM's `Bac` column (a snapshot taken when it was genera
 main.js                 Electron main process: CSV/iBOM reading and writing, settings, menu
 preload.js              Bridge between the main process and the page
 renderer/index.html     Page layout
-renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop
+renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop, save review, panel sync
 renderer/pcb.js         Canvas renderer for the iBOM board (outline, silkscreen, pads)
+renderer/bomlist.js     BOM list drawing, shared by the main window and the BOM window
+renderer/panel.html/.js PCB or BOM in a separate window (drawn from state sent by the main window)
+renderer/journal.html/.js  Journal of changes window
 renderer/style.css      Styles
 bac2bac.default.json    Default drawer layout for a first run
 build/                  Icon sources and generator

@@ -31,8 +31,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .brand { display: flex; flex-direction: column; min-width: 0; }
 .brand h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
 .csvpath { font-size: 11px; color: var(--muted); max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
-#search { flex: 1; max-width: 460px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
-#search:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
+#search, #jSearch { flex: 1; max-width: 460px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+#search:focus, #jSearch:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
 .actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .pending { font-size: 13px; color: var(--muted); margin-right: 6px; }
 .pending.dirty { color: #b35c00; font-weight: 600; }
@@ -367,3 +367,67 @@ select { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var
   box-shadow: 0 6px 18px rgba(0,0,0,.25); z-index: 20;
 }
 
+
+/* ---------- panels moved to their own window ---------- */
+/* PCB in its own window: the main window goes back to three columns (BOM on the left). */
+body.ibom.pcb-out .layout { grid-template-rows: auto; grid-template-areas: "left s1 center s2 details"; }
+body.ibom.pcb-out .right { position: sticky; max-height: calc(100vh - 100px); }
+/* BOM in its own window: the left column shows the cabinet and the outside list as without iBOM. */
+body.ibom.bom-out .left { display: block; height: auto; }
+body.ibom.bom-out .outside { max-height: calc(100vh - 400px); min-height: 120px; margin-top: 12px; }
+
+body.panel-window { min-height: 0; height: 100vh; overflow: hidden; }
+body.panel-window .pcb { position: static; height: 100vh; border: none; border-radius: 0; }
+body.panel-window .bom { height: 100vh; border: none; border-radius: 0; }
+.panel-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; gap: 4px; }
+.panel-empty p { margin: 0; }
+.panel-empty button { margin-top: 14px; }
+
+/* ---------- save review ---------- */
+dialog.wide { width: min(720px, 94vw); }
+.review-intro { margin: 0; font-size: 13px; }
+.review-list { list-style: none; margin: 0; padding: 0; max-height: 46vh; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.field textarea { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+.field textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 35%, transparent); border-color: var(--accent); }
+.review-warn { background: #fff3e0; border: 1px solid #f3c98b; color: #7a4100; border-radius: 8px; padding: 8px 12px; font-size: 13px; }
+.review-warn ul { margin: 4px 0 0; padding-left: 18px; }
+
+/* journal lines (review dialog and journal window) */
+.jl { display: flex; align-items: baseline; gap: 8px; padding: 6px 10px; font-size: 13px; border-bottom: 1px solid #eef0f3; }
+.jl:last-child { border-bottom: none; }
+.jl .kind {
+  flex: none; width: 58px; text-align: center; font-size: 11px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .04em; border-radius: 4px; padding: 1px 0; background: #eef0f3; color: var(--muted);
+}
+.jl-move .kind, .jl-swap .kind { background: #fff1de; color: #a35400; }
+.jl-add .kind { background: #e6f4ea; color: #1e7b34; }
+.jl-edit .kind { background: #e6efff; color: var(--accent); }
+.jl-delete .kind { background: #fdecea; color: #b3261e; }
+.jl-drawer .kind { background: #efe6fa; color: #6a32a8; }
+.jl-text { min-width: 0; word-break: break-word; line-height: 1.6; }
+.jl input { flex: none; margin: 0; cursor: pointer; align-self: center; }
+.jl.done .jl-text { color: var(--muted); text-decoration: line-through; }
+.jl.done .kind { opacity: .5; }
+.jl-bin { min-width: 0; padding: 0 7px; font-size: 12px; cursor: pointer; }
+
+/* ---------- journal window ---------- */
+body.journal-page { overflow: auto; }
+.journal-top { position: sticky; top: 0; }
+.actions button { white-space: nowrap; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.journal { max-width: 900px; margin: 0 auto; padding: 16px 20px 40px; }
+.journal-intro { font-size: 13px; color: var(--muted); line-height: 1.5; margin: 0 0 16px; }
+.jday { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 22px 0 8px; }
+.jentry { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 12px; overflow: hidden; }
+.jentry.pending { border: 2px dashed var(--moved); }
+.jentry.complete { opacity: .7; }
+.jentry-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px; background: #f7f8fa; border-bottom: 1px solid var(--line); font-size: 13px; }
+.jentry-head .muted { font-size: 12px; }
+.jprog { margin-left: auto; font-size: 12px; font-weight: 600; color: #b35c00; }
+.jentry.complete .jprog { color: #1e7b34; }
+.jnote { margin: 0; padding: 8px 12px; font-size: 13px; font-style: italic; white-space: pre-wrap; border-bottom: 1px solid #eef0f3; }
+.jitems { list-style: none; margin: 0; padding: 0; }
+
+/* BOM lines not in stock can be dragged onto a bin */
+.bom-row.missing[draggable="true"] { cursor: grab; }
+.bom-row.dragging { opacity: .4; }
