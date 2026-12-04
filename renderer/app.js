@@ -6,6 +6,9 @@ const S = {
   header: [], rows: [], base: [], mtime: null, config: null,
   col: {}, drawers: [], open: null, selected: null, history: [], query: "",
   ibom: null, bomSel: null, // loaded InteractiveHtmlBom and selected BOM line index
+  layer: "F",               // PCB side shown (main window and detached PCB window)
+  detached: new Set(),      // panels shown in their own window: "pcb", "bom", "journal"
+  lastMode: null, ibomVersion: 0,
 };
 const BIN_RE = /^([A-Za-z]+)(\d+)$/;
 const PALETTE = ["#f4f4f2", "#f2d31b", "#27a24a", "#d8262e", "#1f5fbf", "#f07c1b", "#7b3fb5", "#17a2b8", "#9aa3ad"];
@@ -159,17 +162,157 @@ function pendingChanges() {
   return out;
 }
 
-async function save() {
+// Save = review the changes first (to catch slips before they reach the file), then write the CSV
+// and add an entry to the journal file next to it.
+function save() {
   const changes = pendingChanges();
   if (!changes.length) return toast("Nothing to save");
-  const d = await window.bac2bac.save({ mtime: S.mtime, rows: S.rows.map((r) => r.cells) });
+  openReview(journalItems(), saveWarnings(), (note) => doSave(note));
+}
+
+async function doSave(note) {
+  const items = journalItems();
+  const n = pendingChanges().length;
+  const d = await window.bac2bac.save({ mtime: S.mtime, rows: S.rows.map((r) => r.cells), journal: { note, items } });
   if (d.error) return showBanner(`Not saved: ${d.error}`, !!d.conflict);
   S.mtime = d.mtime;
   S.base = clone(S.rows);
   S.history = [];
-  hideBanner();
-  toast(`Saved ${changes.length} change(s) to bacs.csv (backup: bacs.csv.bak)`);
+  if (d.journalError) showBanner(d.journalError, false);
+  else hideBanner();
+  toast(`Saved ${n} change(s) to bacs.csv and to the journal (backup: bacs.csv.bak)`);
   render();
+}
+
+// ---------- journal: what changed, in words (written to <csv>.journal.md on save) ----------
+const partLabel = (r) => [f(r, "type"), f(r, "valeur") || f(r, "mpn"), f(r, "boitier")].filter(Boolean).join(" ") || "part";
+const MAIN_COLS = ["bac", "type", "valeur", "boitier"];
+function extraFields(r) {
+  const x = S.header.map((h, i) => (!MAIN_COLS.includes(h.trim().toLowerCase()) && (r.cells[i] || "").trim()
+    ? `${h.trim()} ${r.cells[i].trim()}` : null)).filter(Boolean);
+  return x.length ? ` (${x.join(", ")})` : "";
+}
+
+// [{kind: move|swap|add|edit|delete, text}] for the unsaved changes.
+function journalItems() {
+  const baseById = new Map(S.base.map((r) => [r.id, r]));
+  const nowIds = new Set(S.rows.map((r) => r.id));
+  const moves = new Map(); // "from\u0000to" -> part labels
+  const adds = [], edits = [], dels = [];
+  for (const r of S.rows) {
+    const b = baseById.get(r.id);
+    if (!b) { adds.push({ kind: "add", text: `${partLabel(r)} → ${bacOf(r)}${extraFields(r)}` }); continue; }
+    const from = bacOf(b), to = bacOf(r);
+    if (from !== to) {
+      const k = `${from}\u0000${to}`;
+      moves.set(k, [...(moves.get(k) || []), partLabel(r)]);
+    }
+    const diffs = S.header.map((h, i) => (i !== S.col.bac && r.cells[i] !== b.cells[i]
+      ? `${h.trim()} "${b.cells[i].trim()}" → "${r.cells[i].trim()}"` : null)).filter(Boolean);
+    if (diffs.length) edits.push({ kind: "edit", text: `${partLabel(b)} in ${to}: ${diffs.join("; ")}` });
+  }
+  const items = [];
+  const done = new Set();
+  for (const [k, labels] of moves) {
+    if (done.has(k)) continue;
+    const [from, to] = k.split("\u0000");
+    const back = moves.get(`${to}\u0000${from}`);
+    if (back) {
+      done.add(`${to}\u0000${from}`);
+      items.push({ kind: "swap", text: `${from} ⇄ ${to}: ${labels.join(", ")} goes to ${to}, ${back.join(", ")} goes to ${from}` });
+    } else items.push({ kind: "move", text: `${labels.join(", ")}: ${from} → ${to}` });
+  }
+  for (const b of S.base) {
+    if (!nowIds.has(b.id)) dels.push({ kind: "delete", text: `${partLabel(b)}, was in ${bacOf(b)}${extraFields(b)}` });
+  }
+  return [...items, ...adds, ...edits, ...dels];
+}
+
+// Things worth a second look before saving.
+function saveWarnings() {
+  const out = [];
+  const baseCount = new Map();
+  for (const b of S.base) { const k = normBac(bacOf(b)); baseCount.set(k, (baseCount.get(k) || 0) + 1); }
+  const baseById = new Map(S.base.map((r) => [r.id, r]));
+  const changed = S.rows.filter((r) => { const b = baseById.get(r.id); return !b || r.cells.join("\u0000") !== b.cells.join("\u0000"); });
+  // 1. several parts now share a bin that had fewer before
+  const seen = new Set();
+  for (const r of changed) {
+    const bac = normBac(bacOf(r));
+    if (!parseBin(bac) || seen.has(bac)) continue;
+    seen.add(bac);
+    const ids = binIds(bac);
+    if (ids.length > 1 && ids.length > (baseCount.get(bac) || 0)) {
+      out.push(`${bac} will hold ${ids.length} parts: ${ids.map((i) => partLabel(rowById(i))).join(", ")}`);
+    }
+  }
+  // 2. a new / edited part that is already stocked somewhere else
+  for (const r of changed) {
+    const mpn = f(r, "mpn").toLowerCase();
+    const twin = S.rows.find((o) => o.id !== r.id && (
+      (mpn && f(o, "mpn").toLowerCase() === mpn) ||
+      (!mpn && !f(o, "mpn") && f(r, "valeur") && f(r, "type").toUpperCase() === f(o, "type").toUpperCase() &&
+        sameValue(f(r, "valeur"), f(o, "valeur")) && norm(f(r, "boitier")) === norm(f(o, "boitier")))));
+    if (twin && normBac(bacOf(twin)) !== normBac(bacOf(r))) {
+      out.push(`${partLabel(r)} (${bacOf(r)}) is also stocked in ${bacOf(twin)}`);
+    }
+  }
+  // 3. deletions
+  const nDel = S.base.filter((b) => !S.rows.some((r) => r.id === b.id)).length;
+  if (nDel) out.push(`${nDel} part${nDel > 1 ? "s" : ""} will be removed from bacs.csv`);
+  return out;
+}
+
+const KIND_LABEL = { move: "Move", swap: "Swap", add: "Add", edit: "Edit", delete: "Delete", drawer: "Drawer" };
+
+function openReview(items, warnings, onConfirm) {
+  const dlg = $("modal");
+  dlg.replaceChildren();
+  dlg.className = "wide";
+  const form = el("form", "form review");
+  form.append(el("h2", null, "Review before saving"));
+  form.append(el("p", "muted review-intro",
+    `${items.length} line${items.length > 1 ? "s" : ""} will be written to bacs.csv and added to the journal. ` +
+    "Check that it is what you did (or will do) in the real drawers."));
+  const ul = el("ul", "review-list");
+  for (const it of items) {
+    const li = el("li", `jl jl-${it.kind}`);
+    li.append(el("span", "kind", KIND_LABEL[it.kind] || it.kind), el("span", "jl-text", it.text));
+    ul.append(li);
+  }
+  form.append(ul);
+  if (warnings.length) {
+    const w = el("div", "review-warn");
+    w.append(el("b", null, "⚠ Please check"));
+    const wl = el("ul");
+    warnings.forEach((x) => wl.append(el("li", null, x)));
+    w.append(wl);
+    form.append(w);
+  }
+  const lab = el("label", "field");
+  lab.append(el("span", "field-label", "Note for the journal (optional)"));
+  const note = el("textarea");
+  note.rows = 2;
+  note.placeholder = "Why? e.g. “Reorganised the 0603 capacitors”";
+  note.addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
+  lab.append(note);
+  form.append(lab);
+  const bar = el("div", "form-actions");
+  const cancel = el("button", null, "Cancel");
+  cancel.type = "button";
+  cancel.onclick = () => dlg.close();
+  const ok = el("button", "primary", "Save");
+  ok.type = "submit";
+  bar.append(el("span", "spacer"), cancel, ok);
+  form.append(bar);
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    dlg.close();
+    onConfirm(note.value.trim());
+  });
+  dlg.append(form);
+  dlg.showModal();
+  ok.focus();
 }
 
 // ---------- parts: add / edit / delete ----------
@@ -251,10 +394,11 @@ function nextDrawerLetter() {
   return "";
 }
 
-async function writeDrawers(drawers) {
-  const r = await window.bac2bac.saveConfig({ outsideLabel: outsideLabel(), drawers });
+async function writeDrawers(drawers, journal = []) {
+  const r = await window.bac2bac.saveConfig({ outsideLabel: outsideLabel(), drawers, journal: { items: journal } });
   if (r.error) return r.error;
   S.config = r.config;
+  if (r.journalError) showBanner(r.journalError, false);
   return null;
 }
 const configOf = (d) => ({ id: d.id, name: d.name || "", color: d.color, rows: +d.rows, cols: +d.cols });
@@ -279,7 +423,8 @@ function openDrawerForm(existing = null) {
       onClick: async () => {
         if (hasParts) { alert(`Drawer ${d.id} still holds ${d.bins.size} bin(s). Move or delete its parts first.`); return false; }
         if (!confirm(`Delete drawer ${d.id}?`)) return false;
-        const err = await writeDrawers(S.drawers.filter((x) => x.id !== d.id && !x.unconfigured).map(configOf));
+        const err = await writeDrawers(S.drawers.filter((x) => x.id !== d.id && !x.unconfigured).map(configOf),
+          [{ kind: "drawer", text: `Drawer ${d.id}${d.name ? ` “${d.name}”` : ""} deleted` }]);
         if (err) { alert(err); return false; }
         S.open = S.config.drawers[0]?.id || null;
         render();
@@ -301,7 +446,18 @@ function openDrawerForm(existing = null) {
       else list.push(nd);
       // An auto-detected drawer (letter used in the CSV but missing from settings.json) gets added too.
       if (d?.unconfigured && !list.some((x) => x.id === nd.id)) list.push(nd);
-      const err = await writeDrawers(list);
+      let journal;
+      if (!d || d.unconfigured) {
+        journal = [{ kind: "drawer", text: `Drawer ${nd.id} ${d ? "added to the settings" : "created"}: “${nd.name}”, ${nd.cols} × ${nd.rows} bins, colour ${nd.color}` }];
+      } else {
+        const diffs = [];
+        if (d.id !== nd.id) diffs.push(`letter ${d.id} → ${nd.id}`);
+        if ((d.name || "") !== nd.name) diffs.push(`name “${d.name || ""}” → “${nd.name}”`);
+        if (d.cols !== nd.cols || d.rows !== nd.rows) diffs.push(`size ${d.cols} × ${d.rows} → ${nd.cols} × ${nd.rows} bins`);
+        if (String(d.color).toLowerCase() !== nd.color.toLowerCase()) diffs.push(`colour ${d.color} → ${nd.color}`);
+        journal = diffs.length ? [{ kind: "drawer", text: `Drawer ${nd.id} edited: ${diffs.join("; ")}` }] : [];
+      }
+      const err = await writeDrawers(list, journal);
       if (err) return err;
       S.open = nd.id;
       render();
@@ -356,11 +512,14 @@ function sameValue(a, b) {
 }
 const refType = (ref) => (/^[A-Za-z]+/.exec(ref || "")?.[0] || "").toUpperCase();
 
-// Find where a BOM line is stored, using the CURRENT bacs.csv (the iBOM's Bac column is only a fallback,
-// since it is a snapshot taken when the iBOM was generated).
+// Find where a BOM line is stored. The inventory (the CURRENT bacs.csv) is the reference: the iBOM's Bac column
+// is a snapshot taken when the iBOM was generated and may be old, so on its own it never places a part.
+// It only breaks ties when the part is stocked in several places.
 function matchGroup(g) {
   const eq = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-  const prefer = (rows) => rows.find((r) => parseBin(bacOf(r))) || rows[0];
+  const hint = g.ibomBac && g.ibomBac !== "?" ? normBac(g.ibomBac) : null;
+  const prefer = (rows) => rows.find((r) => hint && normBac(bacOf(r)) === hint) ||
+    rows.find((r) => parseBin(bacOf(r))) || rows[0];
   let rows;
   if (g.mpn) {
     rows = S.rows.filter((r) => eq(f(r, "mpn"), g.mpn));
@@ -377,9 +536,11 @@ function matchGroup(g) {
     return valueOk && pkgMatch(f(r, "boitier"), g.footprint);
   });
   if (rows.length) return { row: prefer(rows), via: "value + package" };
-  if (g.ibomBac && g.ibomBac !== "?") return { row: null, bac: normBac(g.ibomBac), via: "iBOM Bac column only" };
   return null;
 }
+
+const staleText = (g) => `The iBOM (maybe old) says ${g.stale}, which now holds ${g.staleNow} in bacs.csv. ` +
+  (g.bac ? `bacs.csv has this part in ${g.bac}.` : "This part is not in bacs.csv: add it (+ Stock or drag it onto a bin).");
 
 function computeMatches() {
   for (const g of S.ibom.groups) {
@@ -389,6 +550,11 @@ function computeMatches() {
     g.via = m?.via || null;
     g.status = !g.bac ? "missing" : parseBin(g.bac) ? "stock" : "outside";
     g.stale = S.ibom.hasBac && g.ibomBac && g.ibomBac !== "?" && normBac(g.ibomBac) !== g.bac ? g.ibomBac : null;
+    // what bacs.csv has in the bin the (old) iBOM points to
+    g.staleNow = g.stale ? (() => {
+      const ids = parseBin(normBac(g.stale)) ? binIds(normBac(g.stale)) : [];
+      return ids.length ? ids.map((i) => partLabel(rowById(i))).join(", ") : "nothing";
+    })() : null;
   }
 }
 
@@ -432,7 +598,7 @@ function setIbomData(data) {
   S.ibom = {
     path: data.path, name: data.name, meta: pcb.metadata || {}, pcb, groups,
     hasBac: F.bac >= 0, fpGroup: new Map(), picked: loadPicked(data.path),
-    filter: prev?.filter || "all", sort: prev?.sort || "bin",
+    filter: prev?.filter || "all", sort: prev?.sort || "bin", version: ++S.ibomVersion,
   };
   groups.forEach((g) => g.fps.forEach((k) => S.ibom.fpGroup.set(k, g.i)));
   if (prev?.path !== data.path) {
@@ -453,7 +619,7 @@ function selectGroup(i) {
     else if (g.rowId) S.selected = `row:${g.rowId}`;
     else S.selected = null;
     const layers = new Set(g.fps.map((k) => S.ibom.pcb.footprints[k].layer));
-    if (!layers.has(pcbView.layer)) setLayer([...layers][0]);
+    if (!layers.has(S.layer)) setLayer([...layers][0]);
   }
   render();
   document.querySelector(".bom-row.selected")?.scrollIntoView({ block: "nearest" });
@@ -483,14 +649,34 @@ function suggestBin(type) {
 }
 
 // "+ Stock": add a BOM line that is not in bacs.csv yet, pre-filled in the CSV's own style.
-function addGroupToStock(g) {
+function stockCells(g, bac = "") {
   const v = parseValue(g.value);
   const valeur = ["R", "C", "L"].includes(g.type) && v != null ? formatValue(v, g.type) : g.type === "U" && g.mpn ? "" : g.value;
-  const cells = S.header.map((h) => ({
-    type: g.type, valeur, boitier: pkgOf(g.footprint), mpn: g.mpn, farnell: g.farnell,
+  return S.header.map((h) => ({
+    bac, type: g.type, valeur, boitier: pkgOf(g.footprint), mpn: g.mpn, farnell: g.farnell,
   }[h.trim().toLowerCase()] ?? ""));
+}
+function addGroupToStock(g) {
   S.bomSel = g.i;
-  openPartForm({ prefill: { id: -1, cells }, bac: suggestBin(g.type) });
+  openPartForm({ prefill: { id: -1, cells: stockCells(g) }, bac: suggestBin(g.type) });
+}
+
+// A BOM line that is not in bacs.csv yet, dropped on a bin / drawer front / the outside list:
+// added straight away, pre-filled like "+ Stock" (undoable, reviewed at Save).
+function placeGroup(i, bac) {
+  const g = S.ibom?.groups[i];
+  if (!g || g.status !== "missing") return;
+  if (!bac) return toast("This drawer is full");
+  const p = parseBin(bac);
+  const others = p ? binIds(bac) : [];
+  if (others.length && !confirm(`Bin ${bac} already holds ${describe(others)}.
+Put ${g.value || g.mpn || "this part"} in the same bin anyway?`)) return;
+  const id = nextId++;
+  const row = { id, cells: stockCells(g, bac) };
+  mutate(`Added ${partLabel(row)} in ${bac}`, () => S.rows.push(row));
+  if (p) { S.open = p.drawer; S.selected = bac; } else S.selected = `row:${id}`;
+  S.bomSel = i;
+  render();
 }
 
 function matchesGroup(g) {
@@ -500,57 +686,52 @@ function matchesGroup(g) {
 }
 
 function setLayer(l) {
+  S.layer = l;
   pcbView.setLayer(l);
   $("layerF").classList.toggle("active", l === "F");
   $("layerB").classList.toggle("active", l === "B");
+  syncPanels();
 }
 
-const binChip = (g) => {
-  const chip = el("span", "bin-chip");
+// {text, cls, color, fg} of the bin chip of a BOM line
+function chipInfo(g) {
   if (g.status === "stock") {
-    const d = drawer(parseBin(g.bac).drawer);
-    chip.style.setProperty("--c", d?.color || "#ddd");
-    chip.style.setProperty("--fg", textColor(d?.color || "#dddddd"));
-    chip.textContent = g.bac;
-  } else if (g.status === "outside") {
-    chip.classList.add("outside");
-    chip.textContent = g.bac;
-  } else {
-    chip.classList.add("missing");
-    chip.textContent = "?";
+    const c = drawer(parseBin(g.bac).drawer)?.color || "#dddddd";
+    return { text: g.bac, color: c, fg: textColor(c) };
   }
-  return chip;
+  return g.status === "outside" ? { text: g.bac, cls: "outside" } : { text: "?", cls: "missing" };
+}
+const binChip = (g) => bomChip(chipInfo(g));
+
+const bomActions = {
+  select: (i) => S.ibom?.groups[i] && selectGroup(i),
+  toggle: (i) => S.ibom?.groups[i] && togglePicked(S.ibom.groups[i]),
+  addStock: (i) => S.ibom?.groups[i] && addGroupToStock(S.ibom.groups[i]),
+  filter: (k) => { if (S.ibom) { S.ibom.filter = k; render(); } },
+  sort: (v) => { if (S.ibom) { S.ibom.sort = v; render(); } },
 };
 
 function renderBom() {
   const on = !!S.ibom;
-  if (document.body.classList.contains("ibom") !== on || !$("layout").style.getPropertyValue("--w-left")) {
-    document.body.classList.toggle("ibom", on);
-    applyWidths();
-  }
-  $("bomPanel").hidden = !on;
-  $("pcbPanel").hidden = !on;
+  document.body.classList.toggle("ibom", on);
+  document.body.classList.toggle("pcb-out", S.detached.has("pcb"));
+  document.body.classList.toggle("bom-out", S.detached.has("bom"));
+  const mode = layoutMode();
+  if (mode !== S.lastMode) { S.lastMode = mode; applyWidths(); }
+  $("bomPanel").hidden = !on || S.detached.has("bom");
+  $("pcbPanel").hidden = !on || S.detached.has("pcb");
   $("hint").hidden = on;
   if (!on) return;
+  $("pcbTitle").textContent = S.ibom.meta.title || "PCB";
+  if (!S.detached.has("bom")) renderBomPanel($("bomPanel"), bomView(), bomActions);
+}
+
+// Everything the BOM panel shows, as plain data (also sent to a detached BOM window).
+function bomView() {
   const I = S.ibom;
-  $("bomTitle").textContent = [I.meta.title || I.name, I.meta.revision && `rev ${I.meta.revision}`].filter(Boolean).join(" · ");
-  $("bomTitle").title = I.path;
-  $("pcbTitle").textContent = I.meta.title || "PCB";
   const count = (st) => I.groups.filter((g) => g.status === st).length;
   const parts = I.groups.reduce((n, g) => n + g.refs.length, 0);
   const picked = I.groups.filter(isPicked).length;
-  $("bomStats").textContent = `${I.groups.length} lines · ${parts} parts · ${count("stock")} in servante · ` +
-    `${count("outside")} ${outsideLabel()} · ${count("missing")} missing` + (picked ? ` · ${picked} picked` : "");
-
-  const seg = $("bomFilter");
-  seg.replaceChildren();
-  for (const [k, label] of [["all", "All"], ["stock", "In servante"], ["other", "Not in servante"]]) {
-    const b = el("button", I.filter === k ? "active" : "", label);
-    b.onclick = () => { I.filter = k; render(); };
-    seg.append(b);
-  }
-  $("bomSort").value = I.sort;
-
   const drawerIdx = new Map(S.drawers.map((d, i) => [d.id, i]));
   const rank = { stock: 0, outside: 1, missing: 2 };
   let list = I.groups.filter((g) => I.filter === "all" || (I.filter === "stock" ? g.status === "stock" : g.status !== "stock"));
@@ -565,54 +746,101 @@ function renderBom() {
     });
   }
 
-  const ul = $("bomList");
-  ul.replaceChildren();
-  for (const g of list) {
-    const li = el("li", `bom-row ${g.status}`);
-    if (S.bomSel === g.i) li.classList.add("selected");
-    if (isPicked(g)) li.classList.add("picked");
-    if (S.query) li.classList.add(matchesGroup(g) ? "hit" : "miss");
-    const cb = el("input");
-    cb.type = "checkbox";
-    cb.checked = isPicked(g);
-    cb.title = "Picked";
-    cb.addEventListener("click", (e) => { e.stopPropagation(); togglePicked(g); });
-    const main = el("div", "bom-main");
-    const line1 = el("div", "bom-line1");
-    line1.append(el("b", null, g.value || g.mpn || "—"), el("span", "pkg", pkgOf(g.footprint)));
-    if (g.stale) {
-      const w = el("span", "stale", "⚠");
-      w.title = `The iBOM says ${g.stale}, bacs.csv now says ${g.bac || "nothing"}`;
-      line1.append(w);
-    }
-    main.append(line1, el("div", "bom-refs", g.refs.join(" ")));
-    main.title = [g.refs.join(", "), g.footprint, g.mpn && `MPN: ${g.mpn}`, g.via && `Found by ${g.via}`].filter(Boolean).join("\n");
-    const side = el("div", "bom-side");
-    side.append(el("span", "qty", `×${g.refs.length}`));
-    if (g.status === "missing") {
-      const add = el("button", "small", "+ Stock");
-      add.title = "Add this part to bacs.csv";
-      add.addEventListener("click", (e) => { e.stopPropagation(); addGroupToStock(g); });
-      side.append(add);
-    }
-    li.append(cb, binChip(g), main, side);
-    li.addEventListener("click", () => selectGroup(g.i));
-    ul.append(li);
-  }
-  if (!list.length) ul.append(el("li", "muted bom-empty", "Nothing here."));
+  return {
+    title: [I.meta.title || I.name, I.meta.revision && `rev ${I.meta.revision}`].filter(Boolean).join(" · "),
+    path: I.path,
+    stats: `${I.groups.length} lines · ${parts} parts · ${count("stock")} in servante · ` +
+      `${count("outside")} ${outsideLabel()} · ${count("missing")} missing` + (picked ? ` · ${picked} picked` : ""),
+    filter: I.filter, sort: I.sort, sel: S.bomSel,
+    rows: list.map((g) => ({
+      i: g.i, status: g.status, chip: chipInfo(g),
+      value: g.value || g.mpn || "—", pkg: pkgOf(g.footprint), refs: g.refs.join(" "), qty: g.refs.length,
+      stale: g.stale ? staleText(g) : null,
+      tip: [g.refs.join(", "), g.footprint, g.mpn && `MPN: ${g.mpn}`, g.via && `Found by ${g.via}`].filter(Boolean).join("\n"),
+      picked: isPicked(g), selected: S.bomSel === g.i, hit: S.query ? matchesGroup(g) : null,
+    })),
+  };
 }
 
-function renderPcbMarks() {
-  if (!S.ibom) return;
-  const I = S.ibom;
+function pcbMarks() {
   const highlight = new Set(), need = new Set(), picked = new Set();
-  for (const g of I.groups) {
+  for (const g of S.ibom.groups) {
     if (g.i === S.bomSel || (g.bac && g.bac === S.selected)) g.fps.forEach((k) => highlight.add(k));
     if (S.query && matchesGroup(g)) g.fps.forEach((k) => need.add(k));
     if (isPicked(g)) g.fps.forEach((k) => picked.add(k));
   }
-  pcbView.setMarks({ highlight, need, picked });
+  return { highlight, need, picked };
 }
+
+function renderPcbMarks() {
+  if (S.ibom && !S.detached.has("pcb")) pcbView.setMarks(pcbMarks());
+}
+
+// Tooltip of footprint k on the board
+function pcbLabel(k) {
+  const fp = S.ibom.pcb.footprints[k];
+  const g = S.ibom.groups[S.ibom.fpGroup.get(k)];
+  return g
+    ? `${fp.ref} · ${g.value || g.mpn} · ${pkgOf(g.footprint)} → ${g.status === "missing" ? "not in stock" : g.bac}`
+    : `${fp.ref} (not in BOM)`;
+}
+
+// A part clicked on the board (k = footprint index, -1 = nothing)
+function pcbSelect(k) {
+  if (!S.ibom) return;
+  const gi = k >= 0 ? S.ibom.fpGroup.get(k) : undefined;
+  if (gi == null) { S.bomSel = null; S.selected = null; render(); return; }
+  selectGroup(gi);
+}
+
+// ---------- detached panels (separate windows) ----------
+// The main window keeps the state and pushes what each open panel window has to draw.
+let pcbSentVersion = null; // iBOM version whose board data the PCB window already has
+function syncPanels() {
+  if (S.detached.has("pcb")) {
+    const I = S.ibom;
+    const st = { hasIbom: !!I, layer: S.layer };
+    if (I) {
+      st.title = I.meta.title || "PCB";
+      if (pcbSentVersion !== I.version) { st.pcb = I.pcb; pcbSentVersion = I.version; }
+      const m = pcbMarks();
+      st.marks = { highlight: [...m.highlight], need: [...m.need], picked: [...m.picked] };
+      st.labels = I.pcb.footprints.map((_, k) => pcbLabel(k));
+    } else pcbSentVersion = null;
+    window.bac2bac.pushPanel("pcb", st);
+  }
+  if (S.detached.has("bom")) window.bac2bac.pushPanel("bom", S.ibom ? { hasIbom: true, view: bomView() } : { hasIbom: false });
+  if (S.detached.has("journal")) {
+    window.bac2bac.pushPanel("journal", {
+      csvPath: $("csvPath").textContent,
+      pending: S.config ? journalItems() : [],
+      drawers: S.drawers.map((d) => ({ id: d.id, name: d.name || "", color: d.color, fg: textColor(d.color) })),
+    });
+  }
+}
+
+function showBin(bac) {
+  const p = parseBin(normBac(bac || ""));
+  if (!p || !drawer(p.drawer)) return toast(`No bin ${bac}`);
+  S.open = p.drawer;
+  S.selected = `${p.drawer}${p.n}`;
+  S.bomSel = groupForSelection();
+  render();
+}
+
+function onPanelAction(kind, a) {
+  if (a.type === "pcbSelect") pcbSelect(+a.k);
+  else if (a.type === "layer" && (a.layer === "F" || a.layer === "B")) setLayer(a.layer);
+  else if (a.type === "bom" && Object.hasOwn(bomActions, a.name)) bomActions[a.name](a.arg);
+  else if (a.type === "showBin") showBin(String(a.bac));
+}
+
+window.bac2bac.onPanel((kind, ev) => {
+  if (ev.type === "opened") { S.detached.add(kind); if (kind === "pcb") pcbSentVersion = null; render(); }
+  else if (ev.type === "closed") { S.detached.delete(kind); render(); }
+  else if (ev.type === "ready") { if (kind === "pcb") pcbSentVersion = null; syncPanels(); }
+  else if (ev.type === "action") onPanelAction(kind, ev.action);
+});
 
 function groupCard(g) {
   const card = el("div", "group-card");
@@ -626,7 +854,7 @@ function groupCard(g) {
   row("MPN", g.mpn);
   row("Farnell", g.farnell);
   row("Location", g.status === "missing" ? "Not in bacs.csv" : `${g.bac}  (found by ${g.via})`);
-  if (g.stale) row("iBOM said", g.stale);
+  if (g.stale) row("iBOM said", `${g.stale} — ignored: bacs.csv has ${g.staleNow} there`);
   card.append(dl);
   const acts = el("div", "card-actions");
   const pk = el("button", "small", isPicked(g) ? "✓ Picked" : "Mark picked");
@@ -645,6 +873,7 @@ function groupCard(g) {
 function openForm(o) {
   const dlg = $("modal");
   dlg.replaceChildren();
+  dlg.className = "";
   const form = el("form", "form");
   form.append(el("h2", null, o.title));
   const inputs = {};
@@ -735,15 +964,21 @@ function makeDraggable(node, getSrc) {
   });
 }
 
-function makeDropTarget(node, onDrop, onHover) {
+// BOM lines not in stock can be dragged (also from the detached BOM window): they carry this type.
+const GROUP_MIME = "application/x-bac2bac-group";
+const isGroupDrag = (e) => [...(e.dataTransfer?.types || [])].includes(GROUP_MIME);
+
+// onDrop(src, ctrl) for parts being moved; onGroup(i) for a BOM line being added to stock.
+function makeDropTarget(node, onDrop, onHover, onGroup) {
+  const accepts = (e) => !!drag || (!!onGroup && isGroupDrag(e));
   node.addEventListener("dragover", (e) => {
-    if (!drag) return;
+    if (!accepts(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     node.classList.add("drop-over");
   });
-  node.addEventListener("dragenter", () => {
-    if (drag && onHover) {
+  node.addEventListener("dragenter", (e) => {
+    if (accepts(e) && onHover) {
       clearTimeout(hoverTimer);
       hoverTimer = setTimeout(onHover, 600);
     }
@@ -758,6 +993,10 @@ function makeDropTarget(node, onDrop, onHover) {
     node.classList.remove("drop-over");
     clearTimeout(hoverTimer);
     if (drag) onDrop(drag, e.ctrlKey || e.metaKey);
+    else if (onGroup && isGroupDrag(e)) {
+      const i = parseInt(e.dataTransfer.getData(GROUP_MIME), 10);
+      if (Number.isInteger(i)) onGroup(i);
+    }
   });
 }
 
@@ -790,6 +1029,7 @@ function render() {
   renderDetails(pending);
   renderToolbar(pending);
   renderPcbMarks();
+  syncPanels();
 }
 
 // bin -> {qty, picked} for the loaded iBOM
@@ -839,7 +1079,8 @@ function renderCabinet() {
     if (hits) front.append(el("span", "hits", String(hits)));
     front.addEventListener("click", () => { S.open = d.id; render(); });
     front.addEventListener("dblclick", () => openDrawerForm(d));
-    makeDropTarget(front, (src) => moveToDrawer(src, d.id), () => { S.open = d.id; render(); });
+    makeDropTarget(front, (src) => moveToDrawer(src, d.id), () => { S.open = d.id; render(); },
+      (i) => placeGroup(i, firstFreeBin(d.id)));
     cab.append(front);
   }
   const add = el("button", "add-drawer", "+ New drawer");
@@ -905,7 +1146,7 @@ function renderTray(touched) {
       render();
       if (S.bomSel != null) document.querySelector(".bom-row.selected")?.scrollIntoView({ block: "nearest" });
     });
-    makeDropTarget(cup, (src, stack) => moveTo(src, bac, stack));
+    makeDropTarget(cup, (src, stack) => moveTo(src, bac, stack), null, (i) => placeGroup(i, bac));
     grid.append(cup);
   }
   tray.append(grid);
@@ -923,7 +1164,7 @@ function renderOutside(touched) {
   const list = $("outsideList");
   list.replaceChildren();
   // With an iBOM open the list starts collapsed to leave room for the BOM; click its title to toggle.
-  const collapsed = S.outsideOpen === undefined ? !!S.ibom : !S.outsideOpen;
+  const collapsed = S.outsideOpen === undefined ? !!S.ibom && !S.detached.has("bom") : !S.outsideOpen;
   $("outside").classList.toggle("collapsed", collapsed);
   $("outsideTitle").textContent = `${collapsed ? "▸" : "▾"} Hors servante · ${outsideLabel()} (${outsideIds().length})`;
   const key = (id) => { const r = rowById(id); return [f(r, "type"), f(r, "valeur") + f(r, "mpn")]; };
@@ -1061,7 +1302,7 @@ function showBanner(msg, withReload) {
 const hideBanner = () => ($("banner").hidden = true);
 
 // ---------- events ----------
-makeDropTarget($("outside"), (src) => moveOutside(src));
+makeDropTarget($("outside"), (src) => moveOutside(src), null, (i) => placeGroup(i, outsideLabel()));
 $("saveBtn").onclick = save;
 $("undoBtn").onclick = undo;
 $("addPartBtn").onclick = () => openPartForm(S.selected && !S.selected.startsWith("row:") && !binIds(S.selected).length ? { bac: S.selected } : {});
@@ -1124,12 +1365,13 @@ window.bac2bac.onReload(() => {
 
 // ---------- resizable columns (saved per view: normal / with iBOM) ----------
 const MIN_SIDE = 220, MIN_CENTER = 320, CHROME = 40 + 32; // layout padding + two splitters
-const layoutMode = () => (S.ibom ? "ibom" : "normal");
+// normal: no iBOM · ibom: BOM | servante + details | PCB · ibom-nopcb: PCB in its own window
+const layoutMode = () => (!S.ibom ? "normal" : S.detached.has("pcb") ? "ibom-nopcb" : "ibom");
 function defaultWidths(mode) {
   const W = window.innerWidth;
-  return mode === "ibom"
-    ? { left: Math.round(W * 0.27), right: Math.round(W * 0.36) }
-    : { left: 300, right: 300 };
+  if (mode === "ibom") return { left: Math.round(W * 0.27), right: Math.round(W * 0.36) };
+  if (mode === "ibom-nopcb") return { left: Math.round(W * 0.27), right: 340 };
+  return { left: 300, right: 300 };
 }
 function savedWidths(mode) {
   try { return JSON.parse(localStorage.getItem(`servante.widths.${mode}`)) || defaultWidths(mode); }
@@ -1191,20 +1433,11 @@ window.addEventListener("resize", () => applyWidths());
 
 // ---------- PCB view / iBOM wiring ----------
 const pcbView = new PcbView($("pcbCanvas"), {
-  onSelect(k) {
-    if (!S.ibom) return;
-    const gi = k >= 0 ? S.ibom.fpGroup.get(k) : undefined;
-    if (gi == null) { S.bomSel = null; S.selected = null; render(); return; }
-    selectGroup(gi);
-  },
+  onSelect: pcbSelect,
   onHover(k, pos) {
     const tip = $("pcbTip");
     if (k < 0 || !S.ibom || !pos) { tip.hidden = true; return; }
-    const fp = S.ibom.pcb.footprints[k];
-    const g = S.ibom.groups[S.ibom.fpGroup.get(k)];
-    tip.textContent = g
-      ? `${fp.ref} · ${g.value || g.mpn} · ${pkgOf(g.footprint)} → ${g.status === "missing" ? "not in stock" : g.bac}`
-      : `${fp.ref} (not in BOM)`;
+    tip.textContent = pcbLabel(k);
     tip.style.left = `${pos[0] + 14}px`;
     tip.style.top = `${pos[1] + 14}px`;
     tip.hidden = false;
@@ -1217,9 +1450,12 @@ $("outsideTitle").onclick = () => {
 $("layerF").onclick = () => setLayer("F");
 $("layerB").onclick = () => setLayer("B");
 $("pcbFit").onclick = () => { pcbView.userZoomed = false; pcbView.fit(); pcbView.draw(); };
-$("bomSort").onchange = (e) => { S.ibom.sort = e.target.value; render(); };
 $("bomClose").onclick = () => window.bac2bac.closeIbom();
+$("bomDetach").onclick = () => window.bac2bac.openPanel("bom");
+$("pcbDetach").onclick = () => window.bac2bac.openPanel("pcb");
+$("journalBtn").onclick = () => window.bac2bac.openPanel("journal");
 window.bac2bac.onIbom(setIbomData);
 setLayer("F");
 
+window.bac2bac.openPanels().then((kinds) => kinds.forEach((k) => S.detached.add(k)));
 load(false).then(async () => setIbomData(await window.bac2bac.currentIbom()));

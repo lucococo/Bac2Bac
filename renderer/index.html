@@ -15,11 +15,12 @@
     </div>
     <input id="search" type="search" placeholder="Search value, MPN, package, bin, ref…  ( / )" autocomplete="off">
     <div class="actions">
+      <button id="journalBtn" title="Journal of changes: what was saved, and what is left to do in the real cabinet (Ctrl+J)">Journal</button>
       <button id="addPartBtn" title="Add a part that is in stock but not yet in bacs.csv (Ctrl+N)">+ Part</button>
       <span class="pending" id="pending"></span>
       <button id="undoBtn" title="Undo last change (Ctrl+Z)">Undo</button>
       <button id="revertBtn" title="Discard all unsaved changes">Revert</button>
-      <button id="saveBtn" class="primary" title="Write to bacs.csv (Ctrl+S)">Save</button>
+      <button id="saveBtn" class="primary" title="Review the changes, then write them to bacs.csv and to the journal (Ctrl+S)">Save…</button>
     </div>
   </header>
 
@@ -32,19 +33,20 @@
       <section class="bom" id="bomPanel" hidden>
         <div class="bom-head">
           <div class="bom-title">
-            <h2 id="bomTitle"></h2>
+            <h2 data-bom="title"></h2>
+            <button id="bomDetach" class="icon" title="Open the BOM in its own window (e.g. on a second screen)">⧉</button>
             <button id="bomClose" class="icon" title="Close iBOM">✕</button>
           </div>
-          <div class="bom-stats" id="bomStats"></div>
+          <div class="bom-stats" data-bom="stats"></div>
           <div class="bom-tools">
-            <div class="seg" id="bomFilter"></div>
-            <select id="bomSort" title="Sort BOM lines">
+            <div class="seg" data-bom="filter"></div>
+            <select data-bom="sort" title="Sort BOM lines">
               <option value="bin">By bin</option>
               <option value="ref">By reference</option>
             </select>
           </div>
         </div>
-        <ul class="bom-list" id="bomList"></ul>
+        <ul class="bom-list" data-bom="list"></ul>
       </section>
       <section class="outside" id="outside">
         <h2 id="outsideTitle"></h2>
@@ -71,6 +73,7 @@
           <button id="layerB" data-layer="B">Back</button>
         </div>
         <button id="pcbFit" class="small" title="Fit board (or double-click the board)">Fit</button>
+        <button id="pcbDetach" class="small" title="Open the board in its own window (e.g. on a second screen)">⧉ Window</button>
       </div>
       <div class="pcb-canvas">
         <canvas id="pcbCanvas"></canvas>
@@ -83,6 +86,7 @@
   <dialog id="modal"></dialog>
   <div class="toast" id="toast" hidden></div>
   <script src="pcb.js"></script>
+  <script src="bomlist.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

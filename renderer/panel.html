@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'">
+  <title>Bac2Bac</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<!-- A panel of the main window shown in its own window (?kind=pcb or ?kind=bom).
+     The main window sends what to draw; clicks are sent back to it. -->
+<body class="panel-window">
+  <div class="panel-empty" id="empty">
+    <p>No iBOM open.</p>
+    <p class="muted">Use <b>File › Open iBOM…</b> in the main window.</p>
+    <button class="attach">Put back in the main window</button>
+  </div>
+
+  <section class="pcb" id="pcbPanel" hidden>
+    <div class="pcb-head">
+      <h2 id="pcbTitle">PCB</h2>
+      <div class="seg">
+        <button id="layerF" data-layer="F">Front</button>
+        <button id="layerB" data-layer="B">Back</button>
+      </div>
+      <button id="pcbFit" class="small" title="Fit board (or double-click the board)">Fit</button>
+      <button class="small attach" title="Close this window and show the board in the main window again">⇤ Main window</button>
+    </div>
+    <div class="pcb-canvas">
+      <canvas id="pcbCanvas"></canvas>
+      <div class="pcb-tip" id="pcbTip" hidden></div>
+    </div>
+    <p class="pcb-help">Click a part to find its bin · wheel to zoom · drag to pan · double-click to fit</p>
+  </section>
+
+  <section class="bom" id="bomPanel" hidden>
+    <div class="bom-head">
+      <div class="bom-title">
+        <h2 data-bom="title"></h2>
+        <button class="small attach" title="Close this window and show the BOM in the main window again">⇤ Main window</button>
+      </div>
+      <div class="bom-stats" data-bom="stats"></div>
+      <div class="bom-tools">
+        <div class="seg" data-bom="filter"></div>
+        <select data-bom="sort" title="Sort BOM lines">
+          <option value="bin">By bin</option>
+          <option value="ref">By reference</option>
+        </select>
+      </div>
+    </div>
+    <ul class="bom-list" data-bom="list"></ul>
+  </section>
+
+  <script src="pcb.js"></script>
+  <script src="bomlist.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
