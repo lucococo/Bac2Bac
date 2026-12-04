@@ -1,7 +1,7 @@
 {
   "name": "bac2bac",
   "productName": "Bac2Bac",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Desktop app to view and rearrange an electronic component cabinet (bacs.csv shared with a KiCad plugin) and find where every part of a KiCad board is stored",
   "author": "lucococo",
   "license": "MIT",
