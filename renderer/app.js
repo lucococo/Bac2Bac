@@ -4,7 +4,7 @@
 // Each CSV line is {id, cells}. S.base is the table as last loaded/saved, used to compute pending changes.
 const S = {
   header: [], rows: [], base: [], mtime: null, config: null,
-  col: {}, drawers: [], open: null, selected: null, history: [], query: "",
+  col: {}, drawers: [], open: null, selected: null, history: [], query: "", terms: [],
   ibom: null, bomSel: null, // loaded InteractiveHtmlBom and selected BOM line index
   layer: "F",               // PCB side shown (main window and detached PCB window)
   detached: new Set(),      // panels shown in their own window: "pcb", "bom", "journal"
@@ -60,7 +60,7 @@ function buildDrawers() {
     const p = parseBin(bacOf(row));
     if (!p) continue;
     if (!byId.has(p.drawer)) {
-      byId.set(p.drawer, { id: p.drawer, name: "", color: "#b7bcc4", rows: 5, cols: 8, bins: new Map(), unconfigured: true });
+      byId.set(p.drawer, { id: p.drawer, name: "", color: "#b7bcc4", rows: 6, cols: 7, bins: new Map(), unconfigured: true });
     }
     const d = byId.get(p.drawer);
     if (!d.bins.has(p.n)) d.bins.set(p.n, []);
@@ -415,8 +415,8 @@ function openDrawerForm(existing = null) {
         hint: hasParts ? "The letter can't change while the drawer holds parts." : "Bins will be named <letter><number>, e.g. G1, G2…" },
       { name: "name", label: "Name", value: d ? d.name || "" : "", placeholder: "e.g. Transistors" },
       { name: "color", label: "Color", type: "color", value: d ? d.color : PALETTE[S.drawers.length % PALETTE.length], swatches: PALETTE },
-      { name: "cols", label: "Bins across", type: "number", min: 1, max: 30, value: d ? d.cols : last?.cols || 8, required: true },
-      { name: "rows", label: "Bins deep", type: "number", min: 1, max: 30, value: d ? d.rows : last?.rows || 5, required: true },
+      { name: "cols", label: "Bins across", type: "number", min: 1, max: 30, value: d ? d.cols : last?.cols || 7, required: true },
+      { name: "rows", label: "Bins deep", type: "number", min: 1, max: 30, value: d ? d.rows : last?.rows || 6, required: true },
     ],
     extra: d ? [{
       label: "Delete drawer", cls: "danger",
@@ -682,7 +682,7 @@ Put ${g.value || g.mpn || "this part"} in the same bin anyway?`)) return;
 function matchesGroup(g) {
   if (!S.query) return false;
   const hay = [g.refs.join(" "), g.value, g.footprint, g.mpn, g.farnell, g.bac || ""].join(" ").toLowerCase();
-  return S.query.split(/\s+/).every((t) => hay.includes(t));
+  return S.terms.every((t) => hay.includes(t.text) || valueMatches(t, g.value, g.type));
 }
 
 function setLayer(l) {
@@ -945,6 +945,50 @@ function openForm(o) {
   first?.select?.();
 }
 
+// ---------- copy as label text (to paste in DYMO Connect or any label software) ----------
+// The ticked fields (remembered by column name) are copied one per line, without the empty ones.
+const LABEL_KEY = "bac2bac.labelFields";
+const colKey = (i) => S.header[i].trim().toLowerCase();
+function labelFields() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LABEL_KEY));
+    if (Array.isArray(v)) return new Set(v);
+  } catch { /* use the default */ }
+  return new Set(S.header.map((_, i) => colKey(i)).filter((k) => k !== "farnell"));
+}
+function setLabelField(key, on) {
+  const s = labelFields();
+  if (on) s.add(key); else s.delete(key);
+  localStorage.setItem(LABEL_KEY, JSON.stringify([...s]));
+}
+function labelText(row) {
+  const on = labelFields();
+  return S.header.map((_, i) => (on.has(colKey(i)) ? (row.cells[i] || "").trim() : "")).filter(Boolean).join("\n");
+}
+async function copyLabel(ids) {
+  const text = ids.map((id) => labelText(rowById(id))).filter(Boolean).join("\n");
+  if (!text) return toast("Nothing to copy: tick at least one filled field");
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied: ${text.replace(/\n/g, " · ")}`);
+  } catch (err) {
+    toast(`Could not copy: ${err.message}`);
+  }
+}
+// All the labels of a drawer in one CSV (ticked fields as columns), for the "import data" of DYMO Connect.
+async function exportLabels(d) {
+  const on = labelFields();
+  const cols = S.header.map((_, i) => i).filter((i) => on.has(colKey(i)));
+  if (!cols.length) return toast("Nothing to export: tick at least one field in the details panel");
+  const ids = [...d.bins.keys()].sort((a, b) => a - b).flatMap((n) => d.bins.get(n));
+  const rows = ids.map((id) => cols.map((i) => (rowById(id).cells[i] || "").trim())).filter((r) => r.some(Boolean));
+  if (!rows.length) return toast(`Nothing to export in drawer ${d.id}`);
+  const r = await window.bac2bac.exportLabels({ drawer: d.id, rows: [cols.map((i) => S.header[i].trim()), ...rows] });
+  if (r.error) return showBanner(r.error, false);
+  if (r.path) toast(`${rows.length} label${rows.length > 1 ? "s" : ""} exported to ${r.path}`);
+}
+const selectedIds = () => (!S.selected ? [] : S.selected.startsWith("row:") ? [+S.selected.slice(4)] : binIds(S.selected));
+
 // ---------- drag & drop ----------
 let drag = null;
 let hoverTimer = null;
@@ -1001,11 +1045,25 @@ function makeDropTarget(node, onDrop, onHover, onGroup) {
 }
 
 // ---------- search ----------
+// Each word must be found as text, or be an equivalent value: 0.1uF finds 100n, 4700 finds 4k7.
+// Case matters for values only (1m is not 1M), so the terms keep the text as it was typed.
+function searchTerms(raw) {
+  const joined = raw.trim().replace(/(\d)\s+(?=(?:[pnuµmkKMG][FfHh]|[mkKMG]?(?:ohms?|Ω))(?:\s|$))/g, "$1"); // "100 nF"
+  return joined.split(/\s+/).filter(Boolean).map((t) => {
+    const text = t.toLowerCase();
+    if (/^0\d/.test(t)) return { text, value: null }; // 0805 is a package, not 805 ohms
+    const type = /f$/i.test(t) ? "C" : /h$/i.test(t) ? "L" : /(ohms?|Ω)$/i.test(t) ? "R" : null;
+    const value = t.replace(/([\dpnuµm])[fh]$/i, "$1");
+    return { text, value: parseValue(value) == null ? null : value, type };
+  });
+}
+const valueMatches = (term, value, type) => term.value != null && sameValue(term.value, value) &&
+  (!term.type || !type || type.toUpperCase().startsWith(term.type));
+
 function matches(id) {
-  const q = S.query;
-  if (!q) return false;
+  if (!S.query) return false;
   const r = rowById(id);
-  return q.split(/\s+/).every((t) => r.cells.some((c) => c.toLowerCase().includes(t)));
+  return S.terms.every((t) => r.cells.some((c) => c.toLowerCase().includes(t.text)) || valueMatches(t, f(r, "valeur"), f(r, "type")));
 }
 
 // ---------- rendering ----------
@@ -1105,7 +1163,11 @@ function renderTray(touched) {
   const head = el("div", "tray-head");
   const edit = el("button", "small", "Edit drawer");
   edit.onclick = () => openDrawerForm(d);
-  head.append(el("h2", null, `Tiroir ${d.id}`), el("span", null, d.name || ""), edit,
+  const labels = el("button", "small", "Export labels…");
+  labels.title = "Save the labels of this drawer (ticked fields of the details panel) as a CSV to import in DYMO";
+  labels.disabled = !d.bins.size;
+  labels.onclick = () => exportLabels(d);
+  head.append(el("h2", null, `Tiroir ${d.id}`), el("span", null, d.name || ""), edit, labels,
     el("span", "tray-stat", `${d.bins.size} / ${d.capacity} bins used`));
   wrap.append(head);
 
@@ -1221,6 +1283,7 @@ function renderDetails(pending) {
   } else {
     box.append(el("h2", null, title));
     const baseById = new Map(S.base.map((b) => [b.id, b]));
+    const onLabel = labelFields();
     for (const id of ids) {
       const r = rowById(id);
       const orig = baseById.get(id);
@@ -1229,7 +1292,16 @@ function renderDetails(pending) {
       const dl = el("dl");
       S.header.forEach((h, c) => {
         const v = (r.cells[c] || "").trim();
-        dl.append(el("dt", null, h));
+        const dt = el("dt");
+        const pick = el("label", "label-pick");
+        pick.title = "Include this field in “Copy label”";
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = onLabel.has(colKey(c));
+        cb.onchange = () => { setLabelField(colKey(c), cb.checked); render(); };
+        pick.append(cb, el("span", null, h));
+        dt.append(pick);
+        dl.append(dt);
         const dd = el("dd");
         if (h.trim().toLowerCase() === "farnell" && v) {
           const a = el("a", null, v);
@@ -1243,6 +1315,9 @@ function renderDetails(pending) {
       });
       card.append(dl);
       const acts = el("div", "card-actions");
+      const cBtn = el("button", "small primary copy-label", "Copy label");
+      cBtn.title = "Copy the ticked fields, one per line, to paste them in DYMO (Ctrl+C)";
+      cBtn.onclick = () => copyLabel([id]);
       const eBtn = el("button", "small", "Edit");
       eBtn.onclick = () => openPartForm({ row: r });
       const dBtn = el("button", "small", "Add similar");
@@ -1250,7 +1325,7 @@ function renderDetails(pending) {
       dBtn.onclick = () => openPartForm({ prefill: r });
       const xBtn = el("button", "small danger", "Delete");
       xBtn.onclick = () => deletePart(id);
-      acts.append(eBtn, dBtn, xBtn);
+      acts.append(cBtn, eBtn, dBtn, xBtn);
       card.append(acts);
       if (ids.length > 1) {
         card.classList.add("draggable");
@@ -1315,6 +1390,7 @@ $("revertBtn").onclick = () => {
 };
 $("search").addEventListener("input", (e) => {
   S.query = e.target.value.trim().toLowerCase();
+  S.terms = searchTerms(e.target.value);
   render();
 });
 $("search").addEventListener("keydown", (e) => {
@@ -1335,9 +1411,14 @@ document.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "s") { e.preventDefault(); save(); }
   else if (mod && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undo(); }
   else if (mod && e.key.toLowerCase() === "n") { e.preventDefault(); $("addPartBtn").click(); }
+  // Ctrl+C keeps its normal meaning when some text is selected
+  else if (mod && !e.shiftKey && e.key.toLowerCase() === "c" && !typing && !String(getSelection()) && selectedIds().length) {
+    e.preventDefault();
+    copyLabel(selectedIds());
+  }
   else if (e.key === "/" && !typing) { e.preventDefault(); $("search").focus(); }
   else if (e.key === "Delete" && !typing && S.selected) {
-    const ids = S.selected.startsWith("row:") ? [+S.selected.slice(4)] : binIds(S.selected);
+    const ids = selectedIds();
     if (ids.length === 1) deletePart(ids[0]);
   }
   else if (e.key === "Escape") { S.selected = null; S.bomSel = null; render(); }

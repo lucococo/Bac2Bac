@@ -11,6 +11,8 @@ The stock list is a plain CSV file (`bacs.csv`) that is shared with its companio
 - **Cabinet view** — every drawer shown in its own colour, with each bin's value, type and package.
 - **Rearrange** — drag a bin onto another one to move it (swap if occupied, Ctrl to stack), onto a drawer front to use its first free bin, or to the *CARTE* list (parts kept outside the cabinet).
 - **Add, edit and delete parts** — including parts already in stock but not yet in the CSV. "Add similar" makes series of values quick.
+- **Copy for a label** — select a bin, click **Copy label** (or Ctrl+C) and paste into DYMO Connect or any label software. The ticked fields are copied, one per line; your choice of fields is remembered.
+- **Labels of a whole drawer** — **Export labels…** saves the ticked fields of every part of the open drawer to a CSV file (one row per part, column names first), to import in DYMO Connect and print them all at once.
 - **Drawers** — create, edit (name, colour, bins across/deep) and delete drawers.
 - **Safe saving** — nothing is written until *Save*. *Save* first shows a review of every change (moves, swaps, additions, edits, deletions) with warnings for likely slips: a bin that now holds several parts, a part already stocked in another bin, deletions. Undo/Revert, a `bacs.csv.bak` backup on every save, atomic writes, and detection of changes made to the file by another program (e.g. the Bac2Bac KiCad plugin).
 - **Journal of changes** — every save (and every drawer change) is written in plain words to `bacs.journal.md`, next to `bacs.csv`, with an optional note. The *Journal* window (Ctrl+J) shows it newest first, with the unsaved changes on top; tick each line once it is done in the real drawers so the cabinet keeps matching the CSV, and click a bin to show it in the main window.
@@ -21,7 +23,7 @@ The stock list is a plain CSV file (`bacs.csv`) that is shared with its companio
   - bins needed by the board are marked with their quantity, sorted in picking order, with "picked" checkboxes;
   - BOM lines that are not in stock get a **+ Stock** button to add them to the CSV, pre-filled.
 - **Resizable columns** — drag the handles between columns (double-click to reset).
-- **Search** — value, MPN, package, bin or reference (`/` to focus).
+- **Search** — value, MPN, package, bin or reference (`/` to focus). Equivalent values are found too: `0.1uF` finds `100n`, `4700` finds `4k7`.
 
 ## CSV format
 
@@ -105,7 +107,7 @@ Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent f
   "csv": "C:\\path\\to\\bacs.csv",
   "outsideLabel": "CARTE",
   "drawers": [
-    { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 5, "cols": 8 }
+    { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 6, "cols": 7 }
   ]
 }
 ```
@@ -130,6 +132,7 @@ The inventory is the reference: the iBOM's own `Bac` column is a snapshot taken 
 | Ctrl+S | Save (after the review; Enter confirms) |
 | Ctrl+Z | Undo |
 | Ctrl+N | Add a part |
+| Ctrl+C | Copy the selected bin as label text |
 | Ctrl+O | Open CSV |
 | Ctrl+I | Open iBOM |
 | Ctrl+J | Journal of changes |

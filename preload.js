@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld("bac2bac", {
   load: () => ipcRenderer.invoke("load"),
   save: (payload) => ipcRenderer.invoke("save", payload),
   saveConfig: (cfg) => ipcRenderer.invoke("saveConfig", cfg),
+  exportLabels: (payload) => ipcRenderer.invoke("labels:export", payload),
   onCsvChanged: (cb) => ipcRenderer.on("csv-changed", (_e, mtime) => cb(mtime)),
   onReload: (cb) => ipcRenderer.on("reload", () => cb()),
   currentIbom: () => ipcRenderer.invoke("ibom:current"),

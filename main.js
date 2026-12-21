@@ -160,6 +160,26 @@ ipcMain.handle("save", (_e, { mtime, rows, journal }) => {
   return res;
 });
 
+// Labels of a drawer as CSV (first row = column names). UTF-8 with BOM so that accents, µ and Ω survive the import.
+ipcMain.handle("labels:export", async (_e, { drawer, rows }) => {
+  if (!Array.isArray(rows) || !rows.every((r) => Array.isArray(r) && r.every((c) => typeof c === "string"))) return { error: "Invalid data." };
+  const r = await dialog.showSaveDialog(win, {
+    title: `Export the labels of drawer ${drawer}`,
+    defaultPath: path.join(path.dirname(csvPath()), `labels_${drawer}.csv`),
+    filters: [{ name: "CSV", extensions: ["csv"] }],
+  });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  if (path.resolve(r.filePath).toLowerCase() === csvPath().toLowerCase()) {
+    return { error: "Labels not exported: this is the stock file itself. Choose another name." };
+  }
+  try {
+    fs.writeFileSync(r.filePath, "\ufeff" + rows.map((x) => x.map(quote).join(",")).join("\r\n") + "\r\n", "utf8");
+  } catch (err) {
+    return { error: `Could not write ${r.filePath}: ${err.message}` };
+  }
+  return { path: r.filePath };
+});
+
 // ---------- journal (<csv name>.journal.md, next to the CSV) ----------
 // Human-readable Markdown, one entry per save; the Journal window parses it back:
 //   ## 2026-12-04 14:32:05 — Saved bacs.csv (2 changes)
