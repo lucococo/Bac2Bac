@@ -30,7 +30,7 @@ function renderBomPanel(root, v, act) {
 
   const seg = q("filter");
   seg.replaceChildren();
-  for (const [k, label] of [["all", "All"], ["stock", "In servante"], ["other", "Not in servante"]]) {
+  for (const [k, label] of [["all", "All"], ["stock", "In cabinet"], ["other", "Not in cabinet"]]) {
     const b = bomEl("button", v.filter === k ? "active" : "", label);
     b.onclick = () => act.filter(k);
     seg.append(b);
@@ -73,7 +73,7 @@ function renderBomPanel(root, v, act) {
     if (!r.inStock) {
       // Not in bacs.csv yet: drag it onto a bin, a drawer front or the outside list to add it.
       li.draggable = true;
-      li.title = "Drag onto a bin (or a drawer front) to add it to the servante";
+      li.title = "Drag onto a bin (or a drawer front) to add it to the cabinet";
       li.addEventListener("dragstart", (e) => {
         e.dataTransfer.effectAllowed = "copyMove";
         e.dataTransfer.setData("application/x-bac2bac-group", String(r.i));

@@ -3,11 +3,11 @@
   "outsideLabel": "CARTE",
   "outsideTypes": ["J"],
   "drawers": [
-    { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 6, "cols": 7 },
-    { "id": "B", "name": "Condensateurs", "color": "#f2d31b", "rows": 6, "cols": 7 },
-    { "id": "C", "name": "Inductances", "color": "#27a24a", "rows": 6, "cols": 7 },
+    { "id": "A", "name": "Resistors", "color": "#f4f4f2", "rows": 6, "cols": 7 },
+    { "id": "B", "name": "Capacitors", "color": "#f2d31b", "rows": 6, "cols": 7 },
+    { "id": "C", "name": "Inductors", "color": "#27a24a", "rows": 6, "cols": 7 },
     { "id": "D", "name": "Diodes", "color": "#d8262e", "rows": 6, "cols": 7 },
-    { "id": "E", "name": "Circuits intégrés", "color": "#1f5fbf", "rows": 6, "cols": 7 },
-    { "id": "F", "name": "Quartz", "color": "#9aa3ad", "rows": 6, "cols": 7 }
+    { "id": "E", "name": "Integrated circuits", "color": "#1f5fbf", "rows": 6, "cols": 7 },
+    { "id": "F", "name": "Crystals", "color": "#9aa3ad", "rows": 6, "cols": 7 }
   ]
 }
