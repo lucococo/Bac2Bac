@@ -36,6 +36,8 @@ jobs:
 
       - run: npm ci
 
+      - run: npm test
+
       - name: Build installer and portable exe
         run: npm run dist
         env:

@@ -3,7 +3,7 @@
 // ---------- state ----------
 // Each CSV line is {id, cells}. S.base is the table as last loaded/saved, used to compute pending changes.
 const S = {
-  header: [], rows: [], base: [], mtime: null, config: null,
+  header: [], columns: [], rows: [], base: [], mtime: null, config: null,
   col: {}, drawers: [], open: null, selected: null, history: [], query: "", terms: [],
   ibom: null, bomSel: null, // loaded InteractiveHtmlBom and selected BOM line index
   layer: "F",               // PCB side shown (main window and detached PCB window)
@@ -31,13 +31,14 @@ async function load(keepView = true) {
   }
   hideBanner();
   S.header = d.header;
+  S.columns = d.columns; // the same names, normalised: "Boîtier" -> "boitier"
   S.rows = d.rows.map((cells) => ({ id: nextId++, cells }));
   S.base = clone(S.rows);
   S.mtime = d.mtime;
   S.config = d.config;
   S.history = [];
   S.col = {};
-  d.header.forEach((h, i) => (S.col[h.trim().toLowerCase()] = i));
+  d.header.forEach((_, i) => (S.col[d.columns[i]] = i));
   $("csvPath").textContent = d.csvPath;
   $("csvPath").title = d.csvPath;
   if (!keepView || !S.open) S.open = S.config.drawers[0]?.id || "A";
@@ -173,7 +174,13 @@ function save() {
 async function doSave(note) {
   const items = journalItems();
   const n = pendingChanges().length;
-  const d = await window.bac2bac.save({ mtime: S.mtime, rows: S.rows.map((r) => r.cells), journal: { note, items } });
+  const baseIndex = new Map(S.base.map((r, i) => [r.id, i]));
+  const d = await window.bac2bac.save({
+    mtime: S.mtime,
+    rows: S.rows.map((r) => r.cells),
+    src: S.rows.map((r) => baseIndex.get(r.id) ?? null),
+    journal: { note, items },
+  });
   if (d.error) return showBanner(`Not saved: ${d.error}`, !!d.conflict);
   S.mtime = d.mtime;
   S.base = clone(S.rows);
@@ -188,7 +195,7 @@ async function doSave(note) {
 const partLabel = (r) => [f(r, "type"), f(r, "valeur") || f(r, "mpn"), f(r, "boitier")].filter(Boolean).join(" ") || "part";
 const MAIN_COLS = ["bac", "type", "valeur", "boitier"];
 function extraFields(r) {
-  const x = S.header.map((h, i) => (!MAIN_COLS.includes(h.trim().toLowerCase()) && (r.cells[i] || "").trim()
+  const x = S.header.map((h, i) => (!MAIN_COLS.includes(S.columns[i]) && (r.cells[i] || "").trim()
     ? `${h.trim()} ${r.cells[i].trim()}` : null)).filter(Boolean);
   return x.length ? ` (${x.join(", ")})` : "";
 }
@@ -336,7 +343,7 @@ function openPartForm({ row = null, prefill = null, bac = null } = {}) {
     list: freeBinsList(), hint: `A bin such as ${S.open}12, or ${outsideLabel()} if it is not in the servante`,
   }];
   S.header.forEach((h, i) => {
-    const key = h.trim().toLowerCase();
+    const key = S.columns[i];
     if (i === S.col.bac) return;
     fields.push({
       name: `c${i}`, label: h, value: src ? src.cells[i].trim() : "",
@@ -368,7 +375,8 @@ function openPartForm({ row = null, prefill = null, bac = null } = {}) {
       const loc = parseBin(normBac(v.bac)) ? normBac(v.bac) : outsideLabel();
       const cells = S.header.map((_, i) => (i === S.col.bac ? loc : v[`c${i}`].replace(/[\r\n]+/g, " ")));
       if (editing) {
-        mutate(`Edited ${describe([row.id])}`, () => (rowById(row.id).cells = cells));
+        // cells beyond the header are not shown in the form: keep them
+        mutate(`Edited ${describe([row.id])}`, () => (rowById(row.id).cells = [...cells, ...row.cells.slice(S.header.length)]));
       } else {
         const id = nextId++;
         mutate(`Added part in ${loc}`, () => S.rows.push({ id, cells }));
@@ -652,9 +660,9 @@ function suggestBin(type) {
 function stockCells(g, bac = "") {
   const v = parseValue(g.value);
   const valeur = ["R", "C", "L"].includes(g.type) && v != null ? formatValue(v, g.type) : g.type === "U" && g.mpn ? "" : g.value;
-  return S.header.map((h) => ({
+  return S.columns.map((name) => ({
     bac, type: g.type, valeur, boitier: pkgOf(g.footprint), mpn: g.mpn, farnell: g.farnell,
-  }[h.trim().toLowerCase()] ?? ""));
+  }[name] ?? ""));
 }
 function addGroupToStock(g) {
   S.bomSel = g.i;
@@ -948,7 +956,7 @@ function openForm(o) {
 // ---------- copy as label text (to paste in DYMO Connect or any label software) ----------
 // The ticked fields (remembered by column name) are copied one per line, without the empty ones.
 const LABEL_KEY = "bac2bac.labelFields";
-const colKey = (i) => S.header[i].trim().toLowerCase();
+const colKey = (i) => S.columns[i];
 function labelFields() {
   try {
     const v = JSON.parse(localStorage.getItem(LABEL_KEY));
@@ -1303,7 +1311,7 @@ function renderDetails(pending) {
         dt.append(pick);
         dl.append(dt);
         const dd = el("dd");
-        if (h.trim().toLowerCase() === "farnell" && v) {
+        if (S.columns[c] === "farnell" && v) {
           const a = el("a", null, v);
           a.href = `https://fr.farnell.com/search?st=${encodeURIComponent(v)}`;
           a.target = "_blank";

@@ -44,7 +44,14 @@ CARTE,J,USB_C,USB_C_Receptacle,,
 | `mpn`     | Manufacturer part number |
 | `farnell` | Farnell order code (opens the Farnell page from the details panel) |
 
-Only the content changes when you save; column order and line endings are kept. A complete example is in [`bacs_example.csv`](bacs_example.csv).
+Any file the KiCad plugin accepts opens in Bac2Bac too:
+
+- the separator can be `,`, `;` (Excel in French) or a tab;
+- the file can be in UTF-8 or Windows-1252 (Excel);
+- column names ignore case and accents (`Boîtier` = `boitier`), and extra columns are kept;
+- lines starting with `#` and lines without a bin are ignored.
+
+When you save, only the parts you changed are different: separator, encoding, line endings, column order, comments and ignored lines are kept. A Windows-1252 file is converted to UTF-8 only if you type a character it cannot hold, such as `Ω`. A complete example is in [`bacs_example.csv`](bacs_example.csv).
 
 ## Download
 
@@ -145,6 +152,7 @@ The inventory is the reference: the iBOM's own `Bac` column is a snapshot taken 
 
 ```
 main.js                 Electron main process: CSV/iBOM reading and writing, settings, menu
+csv.js                  Reading and writing bacs.csv (tests in test/, run with `npm test`)
 preload.js              Bridge between the main process and the page
 renderer/index.html     Page layout
 renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop, save review, panel sync
