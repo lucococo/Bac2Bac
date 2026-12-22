@@ -1,6 +1,6 @@
 {
   "csv": "bacs.csv",
-  "outsideLabel": "CARTE",
+  "outsideLabel": "BOARD",
   "outsideTypes": ["J"],
   "drawers": [
     { "id": "A", "name": "Resistors", "color": "#f4f4f2", "rows": 6, "cols": 7 },

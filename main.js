@@ -88,8 +88,11 @@ function writeCSV(p, data) {
 
 // ---------- cabinet setup (<csv name>.cabinet.json, next to the CSV) ----------
 // A CSV without one gets the last layout used, from settings.json (where it was kept before 1.3).
+// What is outside the drawers is called CARTE in a CSV with French columns, BOARD in English (unless renamed).
+let french = false; // columns of the CSV in use
 function loadCabinet(csv) {
   const cfg = loadConfig();
+  if (["CARTE", "BOARD", undefined].includes(cfg.outsideLabel)) cfg.outsideLabel = french ? "CARTE" : "BOARD";
   let cabinet;
   try {
     cabinet = readCabinet(csv);
@@ -117,6 +120,7 @@ ipcMain.handle("load", () => {
   } catch (err) {
     return { error: `Could not read ${p}: ${err.message}`, csvPath: p };
   }
+  french = d.french;
   return { header: d.header, columns: d.columns, rows: d.rows, mtime: d.mtime, ...loadCabinet(p), csvPath: p };
 });
 
@@ -139,7 +143,7 @@ ipcMain.handle("save", (_e, { mtime, rows, src, journal }) => {
     if (!Array.isArray(r) || r.length < d.header.length || r.some((c) => typeof c !== "string")) {
       return { error: `Invalid row: ${JSON.stringify(r)}` };
     }
-    if (!r[d.bac].trim()) return { error: `Row without bac: ${r.join(",")}` };
+    if (!r[d.bin].trim()) return { error: `Row without a bin: ${r.join(",")}` };
   }
   try {
     writeCSV(p, formatStock(d, rows, src));
@@ -332,7 +336,7 @@ function watch(p) {
   fs.watchFile(cabinetPath(p), { interval: 1000 }, (cur) => {
     if (cur.mtimeMs) win?.webContents.send("cabinet-changed", loadCabinet(p));
   });
-  // ajout.py of the KiCad plugin writes in the journal too.
+  // add_parts.py of the KiCad plugin writes in the journal too.
   fs.watchFile(journalPath(p), { interval: 1000 }, () => panels.journal?.webContents.send("journal-updated"));
   fs.watchFile(p, { interval: 1000 }, () => {
     if (win && fs.existsSync(p)) win.webContents.send("csv-changed", mtimeOf(p));

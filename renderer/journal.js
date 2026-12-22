@@ -62,7 +62,7 @@ function richText(text) {
     b.style.setProperty("--c", d.color);
     b.style.setProperty("--fg", d.fg);
     b.title = `Show ${m[0]} in the main window${d.name ? ` (${d.name})` : ""}`;
-    b.onclick = () => window.panel.act({ type: "showBin", bac: m[0] });
+    b.onclick = () => window.panel.act({ type: "showBin", bin: m[0] });
     span.append(b);
     last = m.index + m[0].length;
   }
