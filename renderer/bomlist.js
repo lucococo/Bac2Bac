@@ -63,14 +63,14 @@ function renderBomPanel(root, v, act) {
     main.title = r.tip;
     const side = bomEl("div", "bom-side");
     side.append(bomEl("span", "qty", `×${r.qty}`));
-    if (r.status === "missing") {
+    if (!r.inStock) {
       const add = bomEl("button", "small", "+ Stock");
       add.title = "Add this part to bacs.csv";
       add.addEventListener("click", (e) => { e.stopPropagation(); act.addStock(r.i); });
       side.append(add);
     }
     li.append(cb, bomChip(r.chip), main, side);
-    if (r.status === "missing") {
+    if (!r.inStock) {
       // Not in bacs.csv yet: drag it onto a bin, a drawer front or the outside list to add it.
       li.draggable = true;
       li.title = "Drag onto a bin (or a drawer front) to add it to the servante";

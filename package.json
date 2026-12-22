@@ -27,6 +27,7 @@
     "files": [
       "main.js",
       "csv.js",
+      "cabinet.js",
       "preload.js",
       "bac2bac.default.json",
       "renderer/**/*",

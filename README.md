@@ -107,19 +107,23 @@ To change the icon, edit `build/icon.svg` (and `build/icon-small.svg` for 16–3
 
 ## Settings
 
-Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent files, the last iBOM, the drawer layout, and which separate windows are open (and where). **File › Edit settings** opens it. Settings from the app's former name (Servante) are taken over automatically on first start.
+Settings are stored in `%APPDATA%\Bac2Bac\settings.json`: the CSV path, recent files, the last iBOM, and which separate windows are open (and where). **File › Edit settings** opens it. Settings from the app's former name (Servante) are taken over automatically on first start.
+
+### Cabinet setup
+
+The drawers are in `bacs.cabinet.json`, next to `bacs.csv`, so everyone who opens the same file sees the same cabinet. The KiCad plugin reads it too. Bac2Bac creates it when it opens a CSV that has none, and **File › Edit cabinet setup** opens it.
 
 ```json
 {
-  "csv": "C:\\path\\to\\bacs.csv",
   "outsideLabel": "CARTE",
+  "outsideTypes": ["J"],
   "drawers": [
     { "id": "A", "name": "Résistances", "color": "#f4f4f2", "rows": 6, "cols": 7 }
   ]
 }
 ```
 
-`rows` × `cols` is the bin grid of a drawer (bin 1 is top-left, numbered row by row). On first run it is created from [`bac2bac.default.json`](bac2bac.default.json).
+`rows` × `cols` is the bin grid of a drawer (bin 1 is top-left, numbered row by row). Parts whose reference starts with a prefix of `outsideTypes` (connectors) are always in `outsideLabel`, never in a drawer. The first setup is created from [`bac2bac.default.json`](bac2bac.default.json).
 
 ## How BOM lines are matched to bins
 
@@ -157,6 +161,7 @@ The inventory is the reference: the iBOM's own `Bac` column is a snapshot taken 
 
 ```
 main.js                 Electron main process: CSV/iBOM reading and writing, settings, menu
+cabinet.js              Cabinet setup (<csv name>.cabinet.json)
 csv.js                  Reading and writing bacs.csv (tests in test/, run with `npm test`)
 preload.js              Bridge between the main process and the page
 renderer/index.html     Page layout

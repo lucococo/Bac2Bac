@@ -17,11 +17,12 @@ for (const [footprint, pkg] of cases.packages) {
 }
 
 const VIA = { mpn: "MPN", farnell: "Farnell code" };
-const index = M.createIndex(cases.stock);
+const index = M.createIndex(cases.stock, cases.outsideTypes);
 for (const c of cases.parts) {
   test(`part: ${c.name}`, () => {
     const r = index.find({ type: c.ref, value: c.value, footprint: c.footprint, mpn: c.mpn, farnell: c.farnell });
     assert.deepEqual(r.rows.map((x) => x.bac), c.bins, r.alerts.join("; "));
+    assert.equal(r.outside, !!c.outside);
     if (c.via === "value") assert.match(r.via, /^value/);
     else assert.equal(r.via, c.via && VIA[c.via]);
   });
