@@ -258,8 +258,8 @@ function saveWarnings() {
     const mpn = f(r, "mpn").toLowerCase();
     const twin = S.rows.find((o) => o.id !== r.id && (
       (mpn && f(o, "mpn").toLowerCase() === mpn) ||
-      (!mpn && !f(o, "mpn") && f(r, "valeur") && f(r, "type").toUpperCase() === f(o, "type").toUpperCase() &&
-        sameValue(f(r, "valeur"), f(o, "valeur")) && norm(f(r, "boitier")) === norm(f(o, "boitier")))));
+      (!mpn && !f(o, "mpn") && f(r, "valeur") && normalizeType(f(r, "type")) === normalizeType(f(o, "type")) &&
+        sameValue(f(r, "valeur"), f(o, "valeur"), f(r, "type")) && normalizePackage(f(r, "boitier")) === normalizePackage(f(o, "boitier")))));
     if (twin && normBac(bacOf(twin)) !== normBac(bacOf(r))) {
       out.push(`${partLabel(r)} (${bacOf(r)}) is also stocked in ${bacOf(twin)}`);
     }
@@ -475,89 +475,38 @@ function openDrawerForm(existing = null) {
   });
 }
 
-// ---------- iBOM: values, packages, matching to bacs.csv ----------
-const MULT = { p: 1e-12, n: 1e-9, u: 1e-6, "µ": 1e-6, m: 1e-3, "": 1, R: 1, r: 1, k: 1e3, K: 1e3, M: 1e6, G: 1e9 };
-// "100nF", "2.2uF", "2u2", "4k7", "49R9", "100", "0R" -> number (base unit); anything else -> null
-function parseValue(s) {
-  let t = String(s || "").trim().replace(/\s+/g, "").replace(/(ohms?|Ω)$/i, "");
-  t = t.replace(/^([\d.,]+[pnuµmkKMGRr]?\d*)[FH]$/, "$1");
-  const m = /^(\d+)(?:[.,](\d+))?([pnuµmkKMGRr]?)(\d*)$/.exec(t);
-  if (!m || (m[2] && m[4])) return null;
-  return parseFloat(`${m[1]}.${m[2] || m[4] || 0}`) * MULT[m[3]];
-}
-// number -> bacs.csv style: 100R, 49R9, 4k7, 1M, 100n, 2u2, 10p
-function formatValue(v, type) {
-  if (v === 0) return type === "R" ? "0R" : "0";
-  const P = [["G", 1e9], ["M", 1e6], ["k", 1e3], ["", 1], ["m", 1e-3], ["u", 1e-6], ["n", 1e-9], ["p", 1e-12]];
-  for (const [p, m] of P) {
-    if (v >= m * 0.9999999) {
-      const [i, d] = String(+(v / m).toPrecision(4)).split(".");
-      const sep = p || (type === "R" ? "R" : ".");
-      return d ? `${i}${sep}${d}` : `${i}${p || (type === "R" ? "R" : "")}`;
-    }
-  }
-  return String(v);
-}
-const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9µ]/g, "");
-const IMPERIAL_RE = /(?:^|[^0-9])(01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2220|2512)(?:[^0-9]|$)/;
-// KiCad footprint name -> short package: C_0603_1608Metric… -> 0603, TSSOP-28_4.4x9.7mm… -> TSSOP-28
-function pkgOf(fp) {
-  const m = IMPERIAL_RE.exec(fp || "");
-  if (m) return m[1];
-  const first = String(fp || "").split("_")[0];
-  return /\d/.test(first) ? first : fp || "";
-}
-function pkgMatch(boitier, fp) {
-  if (!boitier) return true;
-  if (/^\d{4,5}$/.test(boitier)) return IMPERIAL_RE.exec(fp || "")?.[1] === boitier;
-  return norm(fp).includes(norm(boitier)) || norm(boitier) === norm(pkgOf(fp));
-}
-function sameValue(a, b) {
-  if (!a || !b) return false;
-  const x = parseValue(a), y = parseValue(b);
-  if (x != null && y != null) return Math.abs(x - y) <= 1e-9 * Math.max(Math.abs(x), Math.abs(y));
-  return norm(a) === norm(b);
-}
+// ---------- iBOM: matching to bacs.csv (rules in matching.js) ----------
+const { parseValue, formatValue, normalizeType, normalizePackage, valueKey } = Matching;
 const refType = (ref) => (/^[A-Za-z]+/.exec(ref || "")?.[0] || "").toUpperCase();
+const sameValue = (a, b, type) => !!a && !!b && valueKey(a, type) === valueKey(b, type);
+
+const STOCK_COLS = ["bac", "type", "valeur", "boitier", "mpn", "farnell", "tension", "tolerance", "technologie", "puissance"];
+const stockIndex = () => Matching.createIndex(S.rows.map((r) => ({ row: r, ...Object.fromEntries(STOCK_COLS.map((c) => [c, f(r, c)])) })));
+const ibomBins = (g) => (g.ibomBac && g.ibomBac !== "?" ? g.ibomBac.split(",").map(normBac) : []); // "A17, A18"
 
 // Find where a BOM line is stored. The inventory (the CURRENT bacs.csv) is the reference: the iBOM's Bac column
 // is a snapshot taken when the iBOM was generated and may be old, so on its own it never places a part.
 // It only breaks ties when the part is stocked in several places.
-function matchGroup(g) {
-  const eq = (a, b) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
-  const hint = g.ibomBac && g.ibomBac !== "?" ? normBac(g.ibomBac) : null;
-  const prefer = (rows) => rows.find((r) => hint && normBac(bacOf(r)) === hint) ||
-    rows.find((r) => parseBin(bacOf(r))) || rows[0];
-  let rows;
-  if (g.mpn) {
-    rows = S.rows.filter((r) => eq(f(r, "mpn"), g.mpn));
-    if (rows.length) return { row: prefer(rows), via: "MPN" };
-  }
-  if (g.farnell) {
-    rows = S.rows.filter((r) => eq(f(r, "farnell"), g.farnell));
-    if (rows.length) return { row: prefer(rows), via: "Farnell code" };
-  }
-  rows = S.rows.filter((r) => {
-    const t = f(r, "type").toUpperCase();
-    if (t && g.type && t !== g.type) return false;
-    const valueOk = sameValue(g.value, f(r, "valeur")) || (!!norm(g.value) && norm(g.value) === norm(f(r, "mpn")));
-    return valueOk && pkgMatch(f(r, "boitier"), g.footprint);
-  });
-  if (rows.length) return { row: prefer(rows), via: "value + package" };
-  return null;
+function matchGroup(g, index) {
+  const { rows, via, alerts } = index.find(g);
+  const hints = ibomBins(g);
+  const hit = hints.map((h) => rows.find((r) => normBac(r.bac) === h)).find(Boolean) || rows.find((r) => parseBin(r.bac)) || rows[0];
+  return { row: hit?.row || null, via, alerts };
 }
 
 const staleText = (g) => `The iBOM (maybe old) says ${g.stale}, which now holds ${g.staleNow} in bacs.csv. ` +
   (g.bac ? `bacs.csv has this part in ${g.bac}.` : "This part is not in bacs.csv: add it (+ Stock or drag it onto a bin).");
 
 function computeMatches() {
+  const index = stockIndex();
   for (const g of S.ibom.groups) {
-    const m = matchGroup(g);
-    g.rowId = m?.row?.id ?? null;
-    g.bac = m ? (m.row ? normBac(bacOf(m.row)) : m.bac) : null;
-    g.via = m?.via || null;
+    const m = matchGroup(g, index);
+    g.rowId = m.row?.id ?? null;
+    g.bac = m.row ? normBac(bacOf(m.row)) : null;
+    g.via = m.via;
+    g.alerts = m.alerts;
     g.status = !g.bac ? "missing" : parseBin(g.bac) ? "stock" : "outside";
-    g.stale = S.ibom.hasBac && g.ibomBac && g.ibomBac !== "?" && normBac(g.ibomBac) !== g.bac ? g.ibomBac : null;
+    g.stale = S.ibom.hasBac && g.ibomBac && g.ibomBac !== "?" && !ibomBins(g).includes(g.bac) ? g.ibomBac : null;
     // what bacs.csv has in the bin the (old) iBOM points to
     g.staleNow = g.stale ? (() => {
       const ids = parseBin(normBac(g.stale)) ? binIds(normBac(g.stale)) : [];
@@ -646,7 +595,7 @@ function suggestBin(type) {
   const counts = new Map();
   for (const r of S.rows) {
     const p = parseBin(bacOf(r));
-    if (p && f(r, "type").toUpperCase() === type) counts.set(p.drawer, (counts.get(p.drawer) || 0) + 1);
+    if (p && normalizeType(f(r, "type")) === normalizeType(type)) counts.set(p.drawer, (counts.get(p.drawer) || 0) + 1);
   }
   const order = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([d]) => d);
   for (const d of [...order, S.open, ...S.drawers.map((x) => x.id)]) {
@@ -658,10 +607,10 @@ function suggestBin(type) {
 
 // "+ Stock": add a BOM line that is not in bacs.csv yet, pre-filled in the CSV's own style.
 function stockCells(g, bac = "") {
-  const v = parseValue(g.value);
-  const valeur = ["R", "C", "L"].includes(g.type) && v != null ? formatValue(v, g.type) : g.type === "U" && g.mpn ? "" : g.value;
+  const type = normalizeType(g.type);
+  const valeur = type === "U" && g.mpn ? "" : formatValue(g.value, type);
   return S.columns.map((name) => ({
-    bac, type: g.type, valeur, boitier: pkgOf(g.footprint), mpn: g.mpn, farnell: g.farnell,
+    bac, type, valeur, boitier: normalizePackage(g.footprint), mpn: g.mpn, farnell: g.farnell,
   }[name] ?? ""));
 }
 function addGroupToStock(g) {
@@ -762,9 +711,9 @@ function bomView() {
     filter: I.filter, sort: I.sort, sel: S.bomSel,
     rows: list.map((g) => ({
       i: g.i, status: g.status, chip: chipInfo(g),
-      value: g.value || g.mpn || "—", pkg: pkgOf(g.footprint), refs: g.refs.join(" "), qty: g.refs.length,
+      value: g.value || g.mpn || "—", pkg: normalizePackage(g.footprint), refs: g.refs.join(" "), qty: g.refs.length,
       stale: g.stale ? staleText(g) : null,
-      tip: [g.refs.join(", "), g.footprint, g.mpn && `MPN: ${g.mpn}`, g.via && `Found by ${g.via}`].filter(Boolean).join("\n"),
+      tip: [g.refs.join(", "), g.footprint, g.mpn && `MPN: ${g.mpn}`, g.via && `Found by ${g.via}`, ...g.alerts].filter(Boolean).join("\n"),
       picked: isPicked(g), selected: S.bomSel === g.i, hit: S.query ? matchesGroup(g) : null,
     })),
   };
@@ -789,7 +738,7 @@ function pcbLabel(k) {
   const fp = S.ibom.pcb.footprints[k];
   const g = S.ibom.groups[S.ibom.fpGroup.get(k)];
   return g
-    ? `${fp.ref} · ${g.value || g.mpn} · ${pkgOf(g.footprint)} → ${g.status === "missing" ? "not in stock" : g.bac}`
+    ? `${fp.ref} · ${g.value || g.mpn} · ${normalizePackage(g.footprint)} → ${g.status === "missing" ? "not in stock" : g.bac}`
     : `${fp.ref} (not in BOM)`;
 }
 
@@ -862,6 +811,7 @@ function groupCard(g) {
   row("MPN", g.mpn);
   row("Farnell", g.farnell);
   row("Location", g.status === "missing" ? "Not in bacs.csv" : `${g.bac}  (found by ${g.via})`);
+  for (const a of g.alerts) row("Check", a);
   if (g.stale) row("iBOM said", `${g.stale} — ignored: bacs.csv has ${g.staleNow} there`);
   card.append(dl);
   const acts = el("div", "card-actions");
@@ -1062,10 +1012,12 @@ function searchTerms(raw) {
     if (/^0\d/.test(t)) return { text, value: null }; // 0805 is a package, not 805 ohms
     const type = /f$/i.test(t) ? "C" : /h$/i.test(t) ? "L" : /(ohms?|Ω)$/i.test(t) ? "R" : null;
     const value = t.replace(/([\dpnuµm])[fh]$/i, "$1");
-    return { text, value: parseValue(value) == null ? null : value, type };
+    // Whole words only: "5%", "1/4W" or "10-20" are not values here.
+    const isValue = /^[\d.,]+[a-zµμΩ]*\d*[a-zΩ]*$/i.test(value) && parseValue(value) != null;
+    return { text, value: isValue ? value : null, type };
   });
 }
-const valueMatches = (term, value, type) => term.value != null && sameValue(term.value, value) &&
+const valueMatches = (term, value, type) => term.value != null && sameValue(term.value, value, term.type || type) &&
   (!term.type || !type || type.toUpperCase().startsWith(term.type));
 
 function matches(id) {
