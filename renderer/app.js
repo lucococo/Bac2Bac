@@ -341,7 +341,7 @@ function openPartForm({ row = null, prefill = null, bac = null } = {}) {
     || (row ? bacOf(row) : null) || firstFreeBin(S.open) || outsideLabel();
   const fields = [{
     name: "bac", label: "Location", value: editing ? bacOf(row) : defaultBac, required: true,
-    list: freeBinsList(), hint: `A bin such as ${S.open}12, or ${outsideLabel()} if it is not in the servante`,
+    list: freeBinsList(), hint: `A bin such as ${S.open}12, or ${outsideLabel()} if it is not in the cabinet`,
   }];
   S.header.forEach((h, i) => {
     const key = S.columns[i];
@@ -444,7 +444,7 @@ function openDrawerForm(existing = null) {
       const id = v.id.toUpperCase();
       if (!/^[A-Z]+$/.test(id)) return "The letter must be A–Z (letters only).";
       if (id !== d?.id && S.drawers.some((x) => x.id === id && !x.unconfigured)) return `Drawer ${id} already exists.`;
-      if (id === outsideLabel().toUpperCase()) return `${outsideLabel()} is reserved for parts outside the servante.`;
+      if (id === outsideLabel().toUpperCase()) return `${outsideLabel()} is reserved for parts outside the cabinet.`;
       if (!(+v.cols >= 1 && +v.cols <= 30 && +v.rows >= 1 && +v.rows <= 30)) return "Bins across / deep must be between 1 and 30.";
       return null;
     },
@@ -485,7 +485,7 @@ const STOCK_COLS = ["bac", "type", "valeur", "boitier", "mpn", "farnell", "tensi
 const stockIndex = () => Matching.createIndex(S.rows.map((r) => ({ row: r, ...Object.fromEntries(STOCK_COLS.map((c) => [c, f(r, c)])) })), S.config.outsideTypes);
 const ibomBins = (g) => (g.ibomBac && g.ibomBac !== "?" ? g.ibomBac.split(",").map(normBac) : []); // "A17, A18"
 
-// Find where a BOM line is stored. The inventory (the CURRENT bacs.csv) is the reference: the iBOM's Bac column
+// Find where a BOM line is stored. The inventory (the CURRENT bacs.csv) is the reference: the iBOM's Bin column
 // is a snapshot taken when the iBOM was generated and may be old, so on its own it never places a part.
 // It only breaks ties when the part is stocked in several places.
 function matchGroup(g, index) {
@@ -546,7 +546,7 @@ function setIbomData(data) {
     return;
   }
   const fields = (data.config.fields || []).map((x) => String(x).toLowerCase());
-  const F = Object.fromEntries(["value", "footprint", "bac", "mpn", "farnell"].map((k) => [k, fields.indexOf(k)]));
+  const F = Object.fromEntries(["value", "footprint", "bin", "bac", "mpn", "farnell"].map((k) => [k, fields.indexOf(k)]));
   const pcb = data.pcb;
   const groups = pcb.bom.both.map((g, i) => {
     const vals = pcb.bom.fields[g[0][1]] || [];
@@ -554,13 +554,14 @@ function setIbomData(data) {
     const refs = g.map((x) => x[0]);
     return {
       i, refs, fps: g.map((x) => x[1]), type: refType(refs[0]),
-      value: get("value"), footprint: get("footprint"), ibomBac: get("bac"), mpn: get("mpn"), farnell: get("farnell"),
+      value: get("value"), footprint: get("footprint"), ibomBac: get("bin") || get("bac"), mpn: get("mpn"), farnell: get("farnell"),
     };
   });
   const prev = S.ibom;
   S.ibom = {
     path: data.path, name: data.name, meta: pcb.metadata || {}, pcb, groups,
-    hasBac: F.bac >= 0, fpGroup: new Map(), picked: loadPicked(data.path),
+    hasBac: F.bin >= 0 || F.bac >= 0, // "Bac" up to version 1.0 of the plugin
+    fpGroup: new Map(), picked: loadPicked(data.path),
     filter: prev?.filter || "all", sort: prev?.sort || "bin", version: ++S.ibomVersion,
   };
   groups.forEach((g) => g.fps.forEach((k) => S.ibom.fpGroup.set(k, g.i)));
@@ -713,7 +714,7 @@ function bomView() {
   return {
     title: [I.meta.title || I.name, I.meta.revision && `rev ${I.meta.revision}`].filter(Boolean).join(" · "),
     path: I.path,
-    stats: `${I.groups.length} lines · ${parts} parts · ${count("stock")} in servante · ` +
+    stats: `${I.groups.length} lines · ${parts} parts · ${count("stock")} in cabinet · ` +
       `${count("outside")} ${outsideLabel()} · ${count("missing")} missing` + (picked ? ` · ${picked} picked` : ""),
     filter: I.filter, sort: I.sort, sel: S.bomSel,
     rows: list.map((g) => ({
@@ -826,7 +827,7 @@ function groupCard(g) {
   pk.onclick = () => togglePicked(g);
   acts.append(pk);
   if (g.rowId == null) {
-    const add = el("button", "small primary", "+ Add to servante");
+    const add = el("button", "small primary", "+ Add to cabinet");
     add.onclick = () => addGroupToStock(g);
     acts.append(add);
   }
@@ -1109,7 +1110,7 @@ function renderCabinet() {
     cab.append(front);
   }
   const add = el("button", "add-drawer", "+ New drawer");
-  add.title = "Add a drawer (tiroir) to the servante";
+  add.title = "Add a drawer to the cabinet";
   add.onclick = () => openDrawerForm();
   cab.append(add);
 }
@@ -1134,7 +1135,7 @@ function renderTray(touched) {
   labels.title = "Save the labels of this drawer (ticked fields of the details panel) as a CSV to import in DYMO";
   labels.disabled = !d.bins.size;
   labels.onclick = () => exportLabels(d);
-  head.append(el("h2", null, `Tiroir ${d.id}`), el("span", null, d.name || ""), edit, labels,
+  head.append(el("h2", null, `Drawer ${d.id}`), el("span", null, d.name || ""), edit, labels,
     el("span", "tray-stat", `${d.bins.size} / ${d.capacity} bins used`));
   wrap.append(head);
 
@@ -1195,7 +1196,7 @@ function renderOutside(touched) {
   // With an iBOM open the list starts collapsed to leave room for the BOM; click its title to toggle.
   const collapsed = S.outsideOpen === undefined ? !!S.ibom && !S.detached.has("bom") : !S.outsideOpen;
   $("outside").classList.toggle("collapsed", collapsed);
-  $("outsideTitle").textContent = `${collapsed ? "▸" : "▾"} Hors servante · ${outsideLabel()} (${outsideIds().length})`;
+  $("outsideTitle").textContent = `${collapsed ? "▸" : "▾"} Outside the cabinet · ${outsideLabel()} (${outsideIds().length})`;
   const key = (id) => { const r = rowById(id); return [f(r, "type"), f(r, "valeur") + f(r, "mpn")]; };
   const ids = outsideIds().sort((a, b) => {
     const [ta, va] = key(a), [tb, vb] = key(b);
@@ -1217,7 +1218,7 @@ function renderOutside(touched) {
     li.addEventListener("dblclick", () => openPartForm({ row: r }));
     list.append(li);
   }
-  if (!ids.length) list.append(el("li", "muted", "Nothing outside the servante."));
+  if (!ids.length) list.append(el("li", "muted", "Nothing outside the cabinet."));
 }
 
 function renderDetails(pending) {
@@ -1421,7 +1422,7 @@ window.bac2bac.onReload(() => {
 
 // ---------- resizable columns (saved per view: normal / with iBOM) ----------
 const MIN_SIDE = 220, MIN_CENTER = 320, CHROME = 40 + 32; // layout padding + two splitters
-// normal: no iBOM · ibom: BOM | servante + details | PCB · ibom-nopcb: PCB in its own window
+// normal: no iBOM · ibom: BOM | cabinet + details | PCB · ibom-nopcb: PCB in its own window
 const layoutMode = () => (!S.ibom ? "normal" : S.detached.has("pcb") ? "ibom-nopcb" : "ibom");
 function defaultWidths(mode) {
   const W = window.innerWidth;
