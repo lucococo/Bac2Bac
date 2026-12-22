@@ -127,8 +127,13 @@ For each line of the iBOM, Bac2Bac looks in the **current** `bacs.csv`, in this 
 
 1. same MPN;
 2. same Farnell code;
-3. same type (from the reference prefix) + same value + same package. Values are compared numerically (`100nF` = `100n`, `2.2uF` = `2u2`, `100` = `100R`) and the package is read from the footprint name (`C_0603_1608Metric…` → `0603`);
-4. otherwise the line is **not in stock** (it can be added with *+ Stock* or by dragging it onto a bin).
+3. same type (from the reference prefix) + same value + same package. Values are compared numerically (`100nF` = `100n`, `2.2uF` = `2u2`, `100` = `100R`) and the package is read from the footprint name (`C_0603_1608Metric…` → `0603`). If the value also gives a voltage, tolerance, dielectric or power (`100n/50V X7R`, `10k 1% 1/4W`), bins that do not meet it are excluded;
+4. for parts other than R, C, L…: same type + same value as a line of `bacs.csv` that has no package;
+5. otherwise the line is **not in stock** (it can be added with *+ Stock* or by dragging it onto a bin).
+
+A line found by its MPN or Farnell code is ignored when its type or value is not the one of the part: the code in the symbol was probably copied from another part. The details panel says so (*Check*).
+
+The KiCad plugin uses the same rules. Both are tested with the same cases, [`test/matching_cases.json`](test/matching_cases.json).
 
 The inventory is the reference: the iBOM's own `Bac` column is a snapshot taken when the iBOM was generated and may be old, so it never places a part by itself. It is only used to choose between several bins holding the same part. A ⚠ is shown when it disagrees with the CSV, with what that bin holds now.
 
@@ -156,6 +161,7 @@ csv.js                  Reading and writing bacs.csv (tests in test/, run with `
 preload.js              Bridge between the main process and the page
 renderer/index.html     Page layout
 renderer/app.js         Cabinet, drawers, parts, BOM, matching, drag & drop, save review, panel sync
+renderer/matching.js    Values, packages and matching rules, the same as the KiCad plugin
 renderer/pcb.js         Canvas renderer for the iBOM board (outline, silkscreen, pads)
 renderer/bomlist.js     BOM list drawing, shared by the main window and the BOM window
 renderer/panel.html/.js PCB or BOM in a separate window (drawn from state sent by the main window)
