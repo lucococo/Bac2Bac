@@ -94,11 +94,11 @@ const Matching = (() => {
   const FRACTION_RE = new RegExp(`${BEFORE}(\\d+)\\s*/\\s*(\\d+)\\s*[Ww](?![A-Za-z])`);
   const PERCENT_RE = new RegExp(`${BEFORE}(\\d+(?:[.,]\\d+)?)\\s*%`);
   const inText = {
-    tension: volts,
+    voltage: volts,
     tolerance: (t) => { const m = PERCENT_RE.exec(t); return m ? parseFloat(m[1].replace(",", ".")) : null; },
-    puissance: (t) => { const m = FRACTION_RE.exec(t); return m && +m[2] ? m[1] / m[2] : watts(t); },
+    power: (t) => { const m = FRACTION_RE.exec(t); return m && +m[2] ? m[1] / m[2] : watts(t); },
   };
-  const NUMERIC = ["tension", "tolerance", "puissance"];
+  const NUMERIC = ["voltage", "tolerance", "power"];
   const DIELECTRIC_RE = /(?<![A-Za-z0-9])(C0G|NP0|NPO|X[5-8][RSTP]|Y5V|Z5U|U2J)(?![A-Za-z0-9])/i;
   const TECHNOLOGY_ALIASES = {
     NP0: "C0G", NPO: "C0G", COG: "C0G",
@@ -112,7 +112,7 @@ const Matching = (() => {
 
   // Ratings written in the columns of a bacs.csv line (a bare number is accepted: 50 in the voltage column).
   function stockRatings(row) {
-    const out = { technologie: normalizeTechnology(row.technologie) };
+    const out = { technology: normalizeTechnology(row.technology) };
     for (const k of NUMERIC) {
       const t = String(row[k] || "");
       const v = bareNumber(t) ?? inText[k](t);
@@ -123,7 +123,7 @@ const Matching = (() => {
   // Ratings asked for by a part, written in the value of a passive: 100n/50V X7R, 10k 1% 1/4W.
   function valueRatings(value, type) {
     const text = PASSIVES.has(type) ? String(value || "") : "";
-    const out = { technologie: normalizeTechnology(DIELECTRIC_RE.exec(text)?.[0]) };
+    const out = { technology: normalizeTechnology(DIELECTRIC_RE.exec(text)?.[0]) };
     for (const k of NUMERIC) {
       const v = inText[k](text);
       out[k] = v == null ? null : round(v);
@@ -134,15 +134,15 @@ const Matching = (() => {
   function ratingProblems(asked, offered) {
     const out = [];
     const both = (k) => asked[k] && offered[k];
-    if (both("tension") && offered.tension < asked.tension) out.push(`voltage ${offered.tension}V < ${asked.tension}V`);
+    if (both("voltage") && offered.voltage < asked.voltage) out.push(`voltage ${offered.voltage}V < ${asked.voltage}V`);
     if (both("tolerance") && offered.tolerance > asked.tolerance) out.push(`tolerance ${offered.tolerance}% > ${asked.tolerance}%`);
-    if (both("puissance") && offered.puissance < asked.puissance) out.push(`power ${offered.puissance}W < ${asked.puissance}W`);
-    if (both("technologie") && offered.technologie !== asked.technologie) out.push(`technology ${offered.technologie} ≠ ${asked.technologie}`);
+    if (both("power") && offered.power < asked.power) out.push(`power ${offered.power}W < ${asked.power}W`);
+    if (both("technology") && offered.technology !== asked.technology) out.push(`technology ${offered.technology} ≠ ${asked.technology}`);
     return out;
   }
   // Best first: ratings confirmed before unknown ones, then exact before oversized.
   const rank = (asked, offered) => [
-    [...NUMERIC, "technologie"].filter((k) => asked[k] && !offered[k]).length,
+    [...NUMERIC, "technology"].filter((k) => asked[k] && !offered[k]).length,
     NUMERIC.filter((k) => asked[k] && offered[k] && offered[k] !== asked[k]).length,
   ];
 
@@ -155,11 +155,11 @@ const Matching = (() => {
     const rejected = [], reported = [];
     const type = normalizeType(row.type);
     if (type && part.type && sameKind(type) !== sameKind(part.type)) rejected.push(`type ${part.type} ≠ ${row.type}`);
-    if (PASSIVES.has(part.type) && row.valeur) {
-      const a = parseValue(part.value), b = parseValue(row.valeur);
-      if (a != null && b != null && round(a) !== round(b)) rejected.push(`value ${part.value} ≠ ${row.valeur}`);
+    if (PASSIVES.has(part.type) && row.value) {
+      const a = parseValue(part.value), b = parseValue(row.value);
+      if (a != null && b != null && round(a) !== round(b)) rejected.push(`value ${part.value} ≠ ${row.value}`);
     }
-    const pkg = normalizePackage(row.boitier), asked = normalizePackage(part.footprint);
+    const pkg = normalizePackage(row.package), asked = normalizePackage(part.footprint);
     if (pkg && asked && pkg !== asked) reported.push(`package ${asked} ≠ ${pkg}`);
     reported.push(...ratingProblems(valueRatings(part.value, part.type), stockRatings(row)));
     return { rejected, reported };
@@ -169,16 +169,16 @@ const Matching = (() => {
 
   // outsideTypes: types never kept in the drawers (connectors…). They are always outside, even if bacs.csv has no
   // line for them or gives them a bin; their line is still found, for its Farnell code.
-  // rows: [{ bac, type, valeur, boitier, mpn, farnell, tension, tolerance, technologie, puissance }]
+  // rows: [{ bin, type, value, package, mpn, farnell, voltage, tolerance, technology, power }]
   function createIndex(rows, outsideTypes = []) {
     const outside = new Set(outsideTypes.map(normalizeType));
     const byMpn = new Map(), byFarnell = new Map(), byKey = new Map(), byValue = new Map();
     for (const row of rows) {
       push(byMpn, normalizeCode(row.mpn), row);
       push(byFarnell, normalizeCode(row.farnell), row);
-      push(byKey, partKey(row.type, row.valeur, row.boitier), row);
+      push(byKey, partKey(row.type, row.value, row.package), row);
       const t = normalizeType(row.type);
-      if (t && !PASSIVES.has(t) && row.valeur && !normalizePackage(row.boitier)) push(byValue, `${t}|${valueKey(row.valeur, t)}`, row);
+      if (t && !PASSIVES.has(t) && row.value && !normalizePackage(row.package)) push(byValue, `${t}|${valueKey(row.value, t)}`, row);
     }
 
     // part: { type, value, footprint, mpn, farnell } -> { rows (best first), via, alerts, outside }
@@ -190,8 +190,8 @@ const Matching = (() => {
       const alerts = [];
       const byCode = (map, code, name) => (map.get(normalizeCode(code)) || []).filter((row) => {
         const { rejected, reported } = compare(part, row);
-        if (rejected.length) alerts.push(`${name} ${code} ignored: ${rejected.join(", ")} (bin ${row.bac})`);
-        else alerts.push(...reported.map((m) => `${name} ${code}: ${m} (bin ${row.bac})`));
+        if (rejected.length) alerts.push(`${name} ${code} ignored: ${rejected.join(", ")} (bin ${row.bin})`);
+        else alerts.push(...reported.map((m) => `${name} ${code}: ${m} (bin ${row.bin})`));
         return !rejected.length;
       });
 
@@ -208,7 +208,7 @@ const Matching = (() => {
       const usable = [], excluded = [];
       for (const row of byKey.get(partKey(part.type, part.value, part.footprint)) || []) {
         const problems = ratingProblems(asked, stockRatings(row));
-        if (problems.length) excluded.push(`bin ${row.bac} excluded: ${problems.join(", ")}`);
+        if (problems.length) excluded.push(`bin ${row.bin} excluded: ${problems.join(", ")}`);
         else usable.push({ row, rank: rank(asked, stockRatings(row)) });
       }
       if (usable.length) {

@@ -1,4 +1,4 @@
-bac,type,valeur,boitier,mpn,farnell
+bin,type,value,package,mpn,farnell
 A1,R,0R,0805,,
 A2,R,10R,0805,,
 A3,R,47R,0805,,
@@ -35,6 +35,6 @@ E2,U,,SOIC-8,LM358D,
 E3,U,,SOT-23-5,74LVC1G14,
 E4,U,,SOT-223,AMS1117-3.3,
 F1,Y,16MHz,HC49,,
-CARTE,J,USB_C,USB_C_Receptacle,,
-CARTE,J,Conn_01x04_Pin,PINHEADER_1X04,,
-CARTE,SW,SW_Push,SW_SPST_6x6mm,,
+BOARD,J,USB_C,USB_C_Receptacle,,
+BOARD,J,Conn_01x04_Pin,PINHEADER_1X04,,
+BOARD,SW,SW_Push,SW_SPST_6x6mm,,

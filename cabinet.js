@@ -19,7 +19,7 @@ function checkCabinet(c) {
   if (new Set(drawers.map((d) => d.id)).size !== drawers.length) fail("cabinet setup (same drawer letter twice)");
   const outsideTypes = c.outsideTypes ?? ["J"];
   if (!Array.isArray(outsideTypes) || !outsideTypes.every((t) => typeof t === "string")) fail("outsideTypes");
-  return { outsideLabel: String(c.outsideLabel || "CARTE").trim().toUpperCase(), outsideTypes, drawers };
+  return { outsideLabel: String(c.outsideLabel || "BOARD").trim().toUpperCase(), outsideTypes, drawers };
 }
 
 // The setup of this CSV, or null if there is none yet. Throws if the file cannot be used.

@@ -1,6 +1,6 @@
 # Bac2Bac
 
-Desktop app (Electron, Windows) to see and organise an electronic component storage cabinet — drawers full of small bins (*bacs* in French) — and to find, for a KiCad board, which bin every part comes from.
+Desktop app (Electron, Windows) to see and organise an electronic component storage cabinet — drawers full of small bins (*bacs* in French, hence the name) — and to find, for a KiCad board, which bin every part comes from.
 
 The stock list is a plain CSV file (`bacs.csv`) that is shared with its companion, the **[Bac2Bac KiCad plugin](https://github.com/lucococo/Bac2Bac-KiCad-plugin)**, which writes the bin and the Farnell code of each part into the BOM. Bac2Bac reads and writes that same file directly.
 
@@ -9,7 +9,7 @@ The stock list is a plain CSV file (`bacs.csv`) that is shared with its companio
 ## Features
 
 - **Cabinet view** — every drawer shown in its own colour, with each bin's value, type and package.
-- **Rearrange** — drag a bin onto another one to move it (swap if occupied, Ctrl to stack), onto a drawer front to use its first free bin, or to the *CARTE* list (parts kept outside the cabinet).
+- **Rearrange** — drag a bin onto another one to move it (swap if occupied, Ctrl to stack), onto a drawer front to use its first free bin, or to the *BOARD* list (parts kept outside the cabinet).
 - **Add, edit and delete parts** — including parts already in stock but not yet in the CSV. "Add similar" makes series of values quick.
 - **Copy for a label** — select a bin, click **Copy label** (or Ctrl+C) and paste into DYMO Connect or any label software. The ticked fields are copied, one per line; your choice of fields is remembered.
 - **Labels of a whole drawer** — **Export labels…** saves the ticked fields of every part of the open drawer to a CSV file (one row per part, column names first), to import in DYMO Connect and print them all at once.
@@ -28,19 +28,19 @@ The stock list is a plain CSV file (`bacs.csv`) that is shared with its companio
 ## CSV format
 
 ```csv
-bac,type,valeur,boitier,mpn,farnell
+bin,type,value,package,mpn,farnell
 A1,R,0R,0805,,
 B5,C,100n,0805,,
 E1,U,,SOIC-8,NE555D,
-CARTE,J,USB_C,USB_C_Receptacle,,
+BOARD,J,USB_C,USB_C_Receptacle,,
 ```
 
 | Column    | Meaning |
 |-----------|---------|
-| `bac`     | Location: drawer letter + bin number (`A1`, `B25`…), or `CARTE` for parts not stored in the cabinet |
+| `bin`     | Location: drawer letter + bin number (`A1`, `B25`…), or `BOARD` for parts not stored in the cabinet |
 | `type`    | Reference prefix: `R`, `C`, `L`, `D`, `U`, `Y`, `J`… |
-| `valeur`  | Value in compact notation: `4k7`, `49R9`, `100n`, `2u2` |
-| `boitier` | Package: `0805`, `SOT-23-5`, `SOIC-8`… |
+| `value`   | Value in compact notation: `4k7`, `49R9`, `100n`, `2u2` |
+| `package` | Package: `0805`, `SOT-23-5`, `SOIC-8`… |
 | `mpn`     | Manufacturer part number |
 | `farnell` | Farnell order code (opens the Farnell page from the details panel) |
 
@@ -48,6 +48,7 @@ Any file the KiCad plugin accepts opens in Bac2Bac too:
 
 - the separator can be `,`, `;` (Excel in French) or a tab;
 - the file can be in UTF-8 or Windows-1252 (Excel);
+- the French column names of older files work too, and are kept: `bac`, `valeur`, `boitier`, `tension`, `technologie`, `puissance` (and `CARTE` instead of `BOARD`);
 - column names ignore case and accents (`Boîtier` = `boitier`), and extra columns are kept;
 - lines starting with `#` and lines without a bin are ignored.
 
@@ -115,7 +116,7 @@ The drawers are in `bacs.cabinet.json`, next to `bacs.csv`, so everyone who open
 
 ```json
 {
-  "outsideLabel": "CARTE",
+  "outsideLabel": "BOARD",
   "outsideTypes": ["J"],
   "drawers": [
     { "id": "A", "name": "Resistors", "color": "#f4f4f2", "rows": 6, "cols": 7 }

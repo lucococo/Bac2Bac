@@ -1,9 +1,12 @@
-// Reading and writing bacs.csv, with the same rules as the KiCad plugin (inventaire.py):
+// Reading and writing bacs.csv, with the same rules as the KiCad plugin (stock.py):
 // any file the plugin accepts must open here, and saving must not change what the user did not touch.
 // No Electron here, so that it can be tested with `npm test`.
 
 // Columns of a new file (an empty CSV).
-const COLUMNS = ["bac", "type", "valeur", "boitier", "mpn", "farnell", "tension", "tolerance", "technologie", "puissance"];
+const COLUMNS = ["bin", "type", "value", "package", "mpn", "farnell", "voltage", "tolerance", "technology", "power"];
+// French names of the columns, in the files made up to version 1.2: still read, and kept when saving.
+const FRENCH = { bin: "bac", value: "valeur", package: "boitier", voltage: "tension", technology: "technologie", power: "puissance" };
+const FROM_FRENCH = Object.fromEntries(Object.entries(FRENCH).map(([name, french]) => [french, name]));
 
 // ---------- encoding ----------
 // Excel often saves CSV files in Windows-1252 instead of UTF-8.
@@ -63,27 +66,35 @@ const quote = (v, delimiter = ",") =>
   (v.includes(delimiter) || /["\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 
 // "Boîtier" -> "boitier", " MPN " -> "mpn"
-const columnName = (h) => h.trim().toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
+const plain = (h) => h.trim().toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "");
 
-// Returns { header, columns, rows, raw, others, bac, delimiter, encoding, newline }, or throws if this is not a stock file.
+// Columns of a header, in English: ["Bac", "Valeur"] -> ["bin", "value"]. In a file that has a column under both
+// names, the French one counts and the other is left alone.
+function columnNames(header) {
+  const names = header.map(plain);
+  return names.map((n) => (names.includes(FRENCH[n]) ? "" : FROM_FRENCH[n] ?? n));
+}
+
+// `french`: the columns have their French names.
+// Returns { header, columns, rows, raw, others, bin, french, delimiter, encoding, newline }, or throws if this is not a stock file.
 // `rows` are the parts (`raw`: the same as they are in the file, not padded to the header). Comments (# in the first column) and lines without a bin are not parts: they are kept
 // in `others`, with the number of parts before them, to be written back at the same place.
 function parseStock(buf) {
   const { text, encoding } = decode(buf);
   const delimiter = detectDelimiter(text);
   const [header = COLUMNS.slice(), ...lines] = parseRows(text, delimiter);
-  const columns = header.map(columnName);
-  const bac = columns.indexOf("bac");
-  if (bac < 0) throw new Error(`No "bac" column in the first line (${header.join(delimiter)}).`);
+  const columns = columnNames(header);
+  const bin = columns.indexOf("bin");
+  if (bin < 0) throw new Error(`No "bin" (or "bac") column in the first line (${header.join(delimiter)}).`);
   const rows = [], raw = [], others = [];
   for (const cells of lines) {
-    const loc = (cells[bac] || "").trim();
+    const loc = (cells[bin] || "").trim();
     if (!loc || loc.startsWith("#")) { others.push({ after: rows.length, cells }); continue; }
     raw.push(cells);
     // Short lines are fine: their last columns are empty.
     rows.push(cells.concat(Array(Math.max(0, header.length - cells.length)).fill("")));
   }
-  return { header, columns, rows, raw, others, bac, delimiter, encoding, newline: text.includes("\r\n") ? "\r\n" : "\n" };
+  return { header, columns, rows, raw, others, bin, french: plain(header[bin]) === FRENCH.bin, delimiter, encoding, newline: text.includes("\r\n") ? "\r\n" : "\n" };
 }
 
 // The file `stock` with its parts replaced by `rows`. `src[i]` is the index in stock.rows of the part rows[i] comes

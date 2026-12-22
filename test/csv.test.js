@@ -14,6 +14,7 @@ test("a file saved without changes keeps its bytes", () => {
     comma: `${H}\nA1,R,10k,0603,,\n`,
     crlf: `${H}\r\nA1,R,10k,0603,,\r\n`,
     semicolon: "bac;type;valeur;boitier;mpn;farnell\r\nA1;R;10k;0603;;\r\n",
+    english: "bin,type,value,package,mpn,farnell,voltage\nBOARD,J,USB_C,,,,\n",
     tab: "bac\ttype\tvaleur\nA1\tR\t10k\n",
     "decimal comma": "bac;type;valeur;tolerance\nA1;R;10k;0,1%\n",
     "UTF-8 with BOM": `\ufeff${H}\nA1,U,Réf µ,SOIC-8,,\n`,
@@ -37,8 +38,20 @@ test("the example file is read and written back as is", () => {
 
 test("column names ignore case, accents and spaces", () => {
   const s = read("Bac;Type;Valeur; Boîtier ;MPN;Tolérance\nA1;R;10k;0603;;1%\n");
-  assert.deepEqual(s.columns, ["bac", "type", "valeur", "boitier", "mpn", "tolerance"]);
+  assert.deepEqual(s.columns, ["bin", "type", "value", "package", "mpn", "tolerance"]);
   assert.equal(s.header[3], " Boîtier ");
+});
+
+test("French and English column names give the same columns", () => {
+  const en = read("Bin,Type,Value,Package,MPN,Farnell,Voltage,Tolerance,Technology,Power\nA1,R,10k,0603,,,,1%,,\n");
+  const fr = read("bac,type,valeur,boitier,mpn,farnell,tension,tolerance,technologie,puissance\nA1,R,10k,0603,,,,1%,,\n");
+  assert.deepEqual(en.columns, fr.columns);
+  assert.deepEqual([en.french, fr.french], [false, true]);
+});
+
+test("in a file with a column under both names, the French one counts", () => {
+  const s = read("bac,type,valeur,value\nA1,R,10k,2 EUR\n");
+  assert.deepEqual(s.columns, ["bin", "type", "value", ""]);
 });
 
 test("comments and lines without a bin are not parts, and keep their place", () => {
@@ -59,7 +72,9 @@ test("a character that Windows-1252 lacks switches the file to UTF-8 with BOM", 
   assert.equal(out.toString("utf8"), `\ufeff${H}\nE1,U,Réf,SOIC-8,,\nA1,R,10Ω,0603,,\n`);
 });
 
-test("a file without a bac column is refused, an empty one gets the default columns", () => {
-  assert.throws(() => read("name,qty\nfoo,1\n"), /No "bac" column/);
-  assert.equal(read("").columns.length, 10);
+test("a file without a bin column is refused, an empty one gets the default columns", () => {
+  assert.throws(() => read("name,qty\nfoo,1\n"), /No "bin"/);
+  const empty = read("");
+  assert.deepEqual(empty.columns, ["bin", "type", "value", "package", "mpn", "farnell", "voltage", "tolerance", "technology", "power"]);
+  assert.deepEqual([empty.header, empty.french], [empty.columns, false]);
 });
