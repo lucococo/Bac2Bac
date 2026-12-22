@@ -13,6 +13,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node --test",
     "dist": "electron-builder --win --publish never",
     "icon": "electron build/make-icon.js"
   },
@@ -25,6 +26,7 @@
     },
     "files": [
       "main.js",
+      "csv.js",
       "preload.js",
       "bac2bac.default.json",
       "renderer/**/*",

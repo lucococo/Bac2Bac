@@ -4,6 +4,7 @@ const { app, BrowserWindow, ipcMain, dialog, Menu, shell, screen } = require("el
 const fs = require("fs");
 const path = require("path");
 const LZString = require("lz-string");
+const { parseStock, formatStock, quote } = require("./csv");
 
 // Folder of the app itself; a relative "csv" path (the default "bacs.csv") is looked up here.
 // - dev (npm start): the project folder
@@ -75,48 +76,12 @@ function rememberCSV(p) {
 const mtimeOf = (p) => fs.statSync(p, { bigint: true }).mtimeNs.toString();
 
 // ---------- CSV ----------
-function parseCSV(text) {
-  const rows = [];
-  let row = [], field = "", quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') { field += '"'; i++; } else quoted = false;
-      } else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === ",") { row.push(field); field = ""; }
-    else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(field); rows.push(row); row = []; field = "";
-    } else field += ch;
-  }
-  if (field !== "" || row.length) { row.push(field); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c.trim()));
-}
+const readCSV = (p) => ({ ...parseStock(fs.readFileSync(p)), mtime: mtimeOf(p) });
 
-const quote = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
-
-function readCSV(p) {
-  let text = fs.readFileSync(p, "utf8");
-  const bom = text.charCodeAt(0) === 0xfeff;
-  if (bom) text = text.slice(1);
-  const rows = parseCSV(text);
-  return {
-    header: rows[0] || [],
-    rows: rows.slice(1),
-    bom,
-    newline: text.includes("\r\n") ? "\r\n" : "\n",
-    mtime: mtimeOf(p),
-  };
-}
-
-function writeCSV(p, d) {
-  const nl = d.newline;
-  const body = [d.header, ...d.rows].map((r) => r.map(quote).join(",")).join(nl) + nl;
+function writeCSV(p, data) {
   fs.copyFileSync(p, p + ".bak");
   const tmp = path.join(path.dirname(p), `.${path.basename(p)}.${process.pid}.tmp`);
-  fs.writeFileSync(tmp, (d.bom ? "﻿" : "") + body, "utf8");
+  fs.writeFileSync(tmp, data);
   fs.renameSync(tmp, p);
 }
 
@@ -126,30 +91,38 @@ ipcMain.handle("load", () => {
   win?.setTitle(`Bac2Bac — ${p}`);
   if (!fs.existsSync(p)) return { error: `CSV not found: ${p}`, csvPath: p };
   watch(p);
-  const d = readCSV(p);
-  return { header: d.header, rows: d.rows, mtime: d.mtime, config: loadConfig(), csvPath: p };
+  let d;
+  try {
+    d = readCSV(p);
+  } catch (err) {
+    return { error: `Could not read ${p}: ${err.message}`, csvPath: p };
+  }
+  return { header: d.header, columns: d.columns, rows: d.rows, mtime: d.mtime, config: loadConfig(), csvPath: p };
 });
 
-// The renderer sends the full table (rows in file order, new rows appended).
-// Unchanged rows are written back exactly as they were read.
-ipcMain.handle("save", (_e, { mtime, rows, journal }) => {
+// The renderer sends every part (rows in file order, new rows appended), with the index of the part each one was
+// loaded from (null for a new part). Unchanged parts, comments, separator and encoding are written back as they were read.
+ipcMain.handle("save", (_e, { mtime, rows, src, journal }) => {
   const p = csvPath();
-  const d = readCSV(p);
+  let d;
+  try {
+    d = readCSV(p);
+  } catch (err) {
+    return { error: `Could not read ${p}: ${err.message}` };
+  }
   if (d.mtime !== mtime) {
     return { error: "bacs.csv was modified by another program since it was loaded.", conflict: true };
   }
-  const col = d.header.map((h) => h.trim().toLowerCase()).indexOf("bac");
-  if (col < 0) return { error: "No 'bac' column in CSV." };
-  if (!Array.isArray(rows)) return { error: "Invalid data." };
+  const validSrc = (i) => i === null || (Number.isInteger(i) && i >= 0 && i < d.rows.length);
+  if (!Array.isArray(rows) || !Array.isArray(src) || src.length !== rows.length || !src.every(validSrc)) return { error: "Invalid data." };
   for (const r of rows) {
-    if (!Array.isArray(r) || r.length !== d.header.length || r.some((c) => typeof c !== "string" || /[\r\n]/.test(c))) {
+    if (!Array.isArray(r) || r.length < d.header.length || r.some((c) => typeof c !== "string")) {
       return { error: `Invalid row: ${JSON.stringify(r)}` };
     }
-    if (!r[col].trim()) return { error: `Row without bac: ${r.join(",")}` };
+    if (!r[d.bac].trim()) return { error: `Row without bac: ${r.join(",")}` };
   }
-  d.rows = rows;
   try {
-    writeCSV(p, d);
+    writeCSV(p, formatStock(d, rows, src));
   } catch (err) {
     return { error: `Could not write ${p}: ${err.message}` };
   }
@@ -173,7 +146,7 @@ ipcMain.handle("labels:export", async (_e, { drawer, rows }) => {
     return { error: "Labels not exported: this is the stock file itself. Choose another name." };
   }
   try {
-    fs.writeFileSync(r.filePath, "\ufeff" + rows.map((x) => x.map(quote).join(",")).join("\r\n") + "\r\n", "utf8");
+    fs.writeFileSync(r.filePath, "\ufeff" + rows.map((x) => x.map((c) => quote(c)).join(",")).join("\r\n") + "\r\n", "utf8");
   } catch (err) {
     return { error: `Could not write ${r.filePath}: ${err.message}` };
   }
