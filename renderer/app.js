@@ -41,6 +41,7 @@ async function load(keepView = true) {
   d.header.forEach((_, i) => (S.col[d.columns[i]] = i));
   $("csvPath").textContent = d.csvPath;
   $("csvPath").title = d.csvPath;
+  if (d.cabinetError) showBanner(d.cabinetError, false);
   if (!keepView || !S.open) S.open = S.config.drawers[0]?.id || "A";
   render();
 }
@@ -395,7 +396,7 @@ function deletePart(id) {
   mutate(`Deleted ${describe([id])}`, () => (S.rows = S.rows.filter((x) => x.id !== id)));
 }
 
-// ---------- drawers: add / edit / delete (saved immediately to settings.json) ----------
+// ---------- drawers: add / edit / delete (saved immediately to <csv>.cabinet.json) ----------
 function nextDrawerLetter() {
   const used = new Set(S.drawers.map((d) => d.id));
   for (let c = 65; c <= 90; c++) if (!used.has(String.fromCharCode(c))) return String.fromCharCode(c);
@@ -452,11 +453,11 @@ function openDrawerForm(existing = null) {
       let list = S.drawers.filter((x) => !x.unconfigured || x.id === d?.id).map(configOf);
       if (d) list = list.map((x) => (x.id === d.id ? nd : x));
       else list.push(nd);
-      // An auto-detected drawer (letter used in the CSV but missing from settings.json) gets added too.
+      // An auto-detected drawer (letter used in the CSV but missing from the setup) gets added too.
       if (d?.unconfigured && !list.some((x) => x.id === nd.id)) list.push(nd);
       let journal;
       if (!d || d.unconfigured) {
-        journal = [{ kind: "drawer", text: `Drawer ${nd.id} ${d ? "added to the settings" : "created"}: “${nd.name}”, ${nd.cols} × ${nd.rows} bins, colour ${nd.color}` }];
+        journal = [{ kind: "drawer", text: `Drawer ${nd.id} ${d ? "added to the setup" : "created"}: “${nd.name}”, ${nd.cols} × ${nd.rows} bins, colour ${nd.color}` }];
       } else {
         const diffs = [];
         if (d.id !== nd.id) diffs.push(`letter ${d.id} → ${nd.id}`);
@@ -481,14 +482,19 @@ const refType = (ref) => (/^[A-Za-z]+/.exec(ref || "")?.[0] || "").toUpperCase()
 const sameValue = (a, b, type) => !!a && !!b && valueKey(a, type) === valueKey(b, type);
 
 const STOCK_COLS = ["bac", "type", "valeur", "boitier", "mpn", "farnell", "tension", "tolerance", "technologie", "puissance"];
-const stockIndex = () => Matching.createIndex(S.rows.map((r) => ({ row: r, ...Object.fromEntries(STOCK_COLS.map((c) => [c, f(r, c)])) })));
+const stockIndex = () => Matching.createIndex(S.rows.map((r) => ({ row: r, ...Object.fromEntries(STOCK_COLS.map((c) => [c, f(r, c)])) })), S.config.outsideTypes);
 const ibomBins = (g) => (g.ibomBac && g.ibomBac !== "?" ? g.ibomBac.split(",").map(normBac) : []); // "A17, A18"
 
 // Find where a BOM line is stored. The inventory (the CURRENT bacs.csv) is the reference: the iBOM's Bac column
 // is a snapshot taken when the iBOM was generated and may be old, so on its own it never places a part.
 // It only breaks ties when the part is stocked in several places.
 function matchGroup(g, index) {
-  const { rows, via, alerts } = index.find(g);
+  const { rows, via, alerts, outside } = index.find(g);
+  if (outside) {
+    const hit = rows.find((r) => !parseBin(r.bac)) || rows[0];
+    if (hit && parseBin(hit.bac)) alerts.push(`bacs.csv has it in ${hit.bac}, but ${g.type} parts are kept in ${outsideLabel()}`);
+    return { row: hit?.row || null, bac: outsideLabel(), via: via || `type ${g.type}`, alerts };
+  }
   const hints = ibomBins(g);
   const hit = hints.map((h) => rows.find((r) => normBac(r.bac) === h)).find(Boolean) || rows.find((r) => parseBin(r.bac)) || rows[0];
   return { row: hit?.row || null, via, alerts };
@@ -502,7 +508,7 @@ function computeMatches() {
   for (const g of S.ibom.groups) {
     const m = matchGroup(g, index);
     g.rowId = m.row?.id ?? null;
-    g.bac = m.row ? normBac(bacOf(m.row)) : null;
+    g.bac = m.bac ? m.bac : m.row ? normBac(bacOf(m.row)) : null;
     g.via = m.via;
     g.alerts = m.alerts;
     g.status = !g.bac ? "missing" : parseBin(g.bac) ? "stock" : "outside";
@@ -592,6 +598,7 @@ function groupForSelection() {
 }
 
 function suggestBin(type) {
+  if ((S.config.outsideTypes || []).some((t) => normalizeType(t) === normalizeType(type))) return outsideLabel();
   const counts = new Map();
   for (const r of S.rows) {
     const p = parseBin(bacOf(r));
@@ -622,7 +629,7 @@ function addGroupToStock(g) {
 // added straight away, pre-filled like "+ Stock" (undoable, reviewed at Save).
 function placeGroup(i, bac) {
   const g = S.ibom?.groups[i];
-  if (!g || g.status !== "missing") return;
+  if (!g || g.rowId != null) return;
   if (!bac) return toast("This drawer is full");
   const p = parseBin(bac);
   const others = p ? binIds(bac) : [];
@@ -710,7 +717,7 @@ function bomView() {
       `${count("outside")} ${outsideLabel()} · ${count("missing")} missing` + (picked ? ` · ${picked} picked` : ""),
     filter: I.filter, sort: I.sort, sel: S.bomSel,
     rows: list.map((g) => ({
-      i: g.i, status: g.status, chip: chipInfo(g),
+      i: g.i, status: g.status, inStock: g.rowId != null, chip: chipInfo(g),
       value: g.value || g.mpn || "—", pkg: normalizePackage(g.footprint), refs: g.refs.join(" "), qty: g.refs.length,
       stale: g.stale ? staleText(g) : null,
       tip: [g.refs.join(", "), g.footprint, g.mpn && `MPN: ${g.mpn}`, g.via && `Found by ${g.via}`, ...g.alerts].filter(Boolean).join("\n"),
@@ -818,7 +825,7 @@ function groupCard(g) {
   const pk = el("button", "small", isPicked(g) ? "✓ Picked" : "Mark picked");
   pk.onclick = () => togglePicked(g);
   acts.append(pk);
-  if (g.status === "missing") {
+  if (g.rowId == null) {
     const add = el("button", "small primary", "+ Add to servante");
     add.onclick = () => addGroupToStock(g);
     acts.append(add);
@@ -1396,6 +1403,14 @@ window.bac2bac.onCsvChanged(async (mtime) => {
     await load();
     toast("bacs.csv changed on disk — reloaded");
   }
+});
+
+// Somebody else (or a text editor) changed the cabinet setup.
+window.bac2bac.onCabinetChanged((d) => {
+  if (!S.config || JSON.stringify(d.config) === JSON.stringify(S.config)) return;
+  S.config = d.config;
+  if (d.cabinetError) showBanner(d.cabinetError, false);
+  render();
 });
 
 // File › Open CSV… / Open Recent / Reload from disk (main process already confirmed discarding changes)

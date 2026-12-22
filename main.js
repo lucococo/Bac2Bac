@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const LZString = require("lz-string");
 const { parseStock, formatStock, quote } = require("./csv");
+const { cabinetPath, readCabinet, writeCabinet } = require("./cabinet");
 
 // Folder of the app itself; a relative "csv" path (the default "bacs.csv") is looked up here.
 // - dev (npm start): the project folder
@@ -14,7 +15,7 @@ const EXE_DIR = !app.isPackaged
   ? __dirname
   : process.env.PORTABLE_EXECUTABLE_DIR || path.dirname(process.execPath);
 
-// Settings (CSV path, recent files, iBOM, drawer layout) live in %APPDATA%\Bac2Bac\settings.json,
+// Settings (CSV path, recent files, iBOM) live in %APPDATA%\Bac2Bac\settings.json,
 // for the built exe and for `npm start` alike: they survive rebuilds and never end up in the git repo.
 const CONFIG = path.join(app.getPath("userData"), "settings.json");
 // Template for a first run (committed, never written by the app).
@@ -85,6 +86,25 @@ function writeCSV(p, data) {
   fs.renameSync(tmp, p);
 }
 
+// ---------- cabinet setup (<csv name>.cabinet.json, next to the CSV) ----------
+// A CSV without one gets the last layout used, from settings.json (where it was kept before 1.3).
+function loadCabinet(csv) {
+  const cfg = loadConfig();
+  let cabinet;
+  try {
+    cabinet = readCabinet(csv);
+    if (cabinet) return { config: { ...cfg, ...cabinet } };
+  } catch (err) {
+    return { config: { outsideTypes: ["J"], ...cfg }, cabinetError: `${err.message}. The last layout used is shown instead.` };
+  }
+  try {
+    writeCabinet(csv, cfg);
+    return { config: { ...cfg, ...readCabinet(csv) } };
+  } catch { // read-only folder: the layout still works from settings.json
+    return { config: { outsideTypes: ["J"], ...cfg } };
+  }
+}
+
 // ---------- IPC ----------
 ipcMain.handle("load", () => {
   const p = csvPath();
@@ -97,7 +117,7 @@ ipcMain.handle("load", () => {
   } catch (err) {
     return { error: `Could not read ${p}: ${err.message}`, csvPath: p };
   }
-  return { header: d.header, columns: d.columns, rows: d.rows, mtime: d.mtime, config: loadConfig(), csvPath: p };
+  return { header: d.header, columns: d.columns, rows: d.rows, mtime: d.mtime, ...loadCabinet(p), csvPath: p };
 });
 
 // The renderer sends every part (rows in file order, new rows appended), with the index of the part each one was
@@ -209,16 +229,19 @@ function openJournalFile() {
 }
 ipcMain.handle("journal:open", openJournalFile);
 
-// Drawer layout (settings.json) - saved immediately, keeps the csv path.
+// Drawer layout - saved immediately, next to the CSV, and in settings.json as the start for a CSV that has none.
 ipcMain.handle("saveConfig", (_e, cfg) => {
+  const p = csvPath();
   try {
     const current = loadConfig();
-    saveConfig({ ...current, outsideLabel: cfg.outsideLabel || current.outsideLabel, drawers: cfg.drawers });
+    const cabinet = { ...(readCabinet(p) || current), drawers: cfg.drawers };
+    writeCabinet(p, cabinet);
+    saveConfig({ ...current, outsideLabel: cabinet.outsideLabel, outsideTypes: cabinet.outsideTypes, drawers: cabinet.drawers });
   } catch (err) {
-    return { error: `Could not write ${CONFIG}: ${err.message}` };
+    return { error: `Drawers not saved: ${err.message}` };
   }
-  const journalError = appendJournal("Drawers changed (settings.json)", cfg.journal);
-  return { ok: true, config: loadConfig(), journalError };
+  const journalError = appendJournal(`Drawers changed (${path.basename(cabinetPath(p))})`, cfg.journal);
+  return { ok: true, config: loadCabinet(p).config, journalError };
 });
 
 // ---------- iBOM (InteractiveHtmlBom .html) ----------
@@ -304,8 +327,13 @@ async function chooseIbom() {
 // ---------- file watching (KiCad plugin or anyone else editing the CSV) ----------
 function watch(p) {
   if (watchedPath === p) return;
-  if (watchedPath) fs.unwatchFile(watchedPath);
+  if (watchedPath) for (const f of [watchedPath, cabinetPath(watchedPath), journalPath(watchedPath)]) fs.unwatchFile(f);
   watchedPath = p;
+  fs.watchFile(cabinetPath(p), { interval: 1000 }, (cur) => {
+    if (cur.mtimeMs) win?.webContents.send("cabinet-changed", loadCabinet(p));
+  });
+  // ajout.py of the KiCad plugin writes in the journal too.
+  fs.watchFile(journalPath(p), { interval: 1000 }, () => panels.journal?.webContents.send("journal-updated"));
   fs.watchFile(p, { interval: 1000 }, () => {
     if (win && fs.existsSync(p)) win.webContents.send("csv-changed", mtimeOf(p));
   });
@@ -530,6 +558,7 @@ function buildMenu() {
         { label: "Close iBOM", enabled: !!cfg.ibom, click: () => setIbom(null) },
         { type: "separator" },
         { label: "Show CSV in folder", click: () => shell.showItemInFolder(csvPath()) },
+        { label: "Edit cabinet setup (.cabinet.json)", click: () => shell.openPath(cabinetPath(csvPath())) },
         { label: "Edit settings (settings.json)", click: () => shell.openPath(CONFIG) },
         { type: "separator" },
         { role: "quit" },

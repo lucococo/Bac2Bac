@@ -167,8 +167,11 @@ const Matching = (() => {
 
   const push = (map, key, row) => { if (key) map.set(key, [...(map.get(key) || []), row]); };
 
+  // outsideTypes: types never kept in the drawers (connectors…). They are always outside, even if bacs.csv has no
+  // line for them or gives them a bin; their line is still found, for its Farnell code.
   // rows: [{ bac, type, valeur, boitier, mpn, farnell, tension, tolerance, technologie, puissance }]
-  function createIndex(rows) {
+  function createIndex(rows, outsideTypes = []) {
+    const outside = new Set(outsideTypes.map(normalizeType));
     const byMpn = new Map(), byFarnell = new Map(), byKey = new Map(), byValue = new Map();
     for (const row of rows) {
       push(byMpn, normalizeCode(row.mpn), row);
@@ -178,9 +181,12 @@ const Matching = (() => {
       if (t && !PASSIVES.has(t) && row.valeur && !normalizePackage(row.boitier)) push(byValue, `${t}|${valueKey(row.valeur, t)}`, row);
     }
 
-    // part: { type, value, footprint, mpn, farnell } -> { rows (best first), via, alerts }
+    // part: { type, value, footprint, mpn, farnell } -> { rows (best first), via, alerts, outside }
     function find(part) {
       part = { ...part, type: normalizeType(part.type) };
+      return { ...search(part), outside: outside.has(part.type) };
+    }
+    function search(part) {
       const alerts = [];
       const byCode = (map, code, name) => (map.get(normalizeCode(code)) || []).filter((row) => {
         const { rejected, reported } = compare(part, row);

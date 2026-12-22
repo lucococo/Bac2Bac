@@ -4,6 +4,7 @@ dist/
 
 # Personal data (kept out of the repo; see bacs_example.csv for the format)
 bacs.csv
+*.cabinet.json
 *ibom*.html
 servante_image.jpg
 
